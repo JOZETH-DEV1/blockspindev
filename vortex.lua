@@ -54,6 +54,7 @@ local Config = {
     hitboxEnabled = false, hitboxScale = 2.5, hitboxVisibleOnly = true,
     voidEnabled = false, voidDepth = 6.5,
     carBoostEnabled = false, carBoostSpeed = 120, carHudEnabled = false,
+    carHudSize = 68, carHudX = 20, carHudY = 94, carHudSteer = 2.0,
     antiRagdoll = false,
     speedEnabled = false, walkSpeed = 28, slideMode = true,
     jumpEnabled = false, jumpPower = 38,
@@ -1055,22 +1056,38 @@ end
 
 local carHudOrig = nil
 local steerLeftHeld, steerRightHeld = false, false
+local prevLeftKey, prevRightKey = false, false
 local CarArrowFrame, LeftArrowBtn, RightArrowBtn = nil, nil, nil
+local CarVIM = pcall(function() return game:GetService("VirtualInputManager") end) and game:GetService("VirtualInputManager") or nil
+
+local function sendSteerKey(key, down)
+    if CarVIM then
+        pcall(function() CarVIM:SendKeyEvent(down, key, false, game) end)
+    end
+end
+
+local function layoutCarArrows()
+    if not (CarArrowFrame and LeftArrowBtn and RightArrowBtn) then return end
+    local sz = Config.carHudSize
+    local gap = 14
+    CarArrowFrame.Size = UDim2.fromOffset(sz * 2 + gap, sz)
+    CarArrowFrame.Position = UDim2.new(0, Config.carHudX, 1, -Config.carHudY)
+    LeftArrowBtn.Size = UDim2.fromOffset(sz, sz)
+    LeftArrowBtn.Position = UDim2.fromOffset(0, 0)
+    RightArrowBtn.Size = UDim2.fromOffset(sz, sz)
+    RightArrowBtn.Position = UDim2.fromOffset(sz + gap, 0)
+end
 
 local function ensureCarArrows()
     if CarArrowFrame or not VortexGui then return end
     CarArrowFrame = Instance.new("Frame")
     CarArrowFrame.Name = "VortexCarArrows"
-    CarArrowFrame.Size = UDim2.fromOffset(152, 68)
-    CarArrowFrame.Position = UDim2.new(0, 20, 1, -94)
     CarArrowFrame.BackgroundTransparency = 1
     CarArrowFrame.Visible = false
     CarArrowFrame.Parent = VortexGui
 
-    local function makeArrow(txt, xPos, onHold)
+    local function makeArrow(txt, onHold)
         local b = Instance.new("TextButton")
-        b.Size = UDim2.fromOffset(68, 68)
-        b.Position = UDim2.fromOffset(xPos, 0)
         b.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
         b.BackgroundTransparency = 0.25
         b.BorderSizePixel = 0
@@ -1098,8 +1115,9 @@ local function ensureCarArrows()
         return b
     end
 
-    LeftArrowBtn  = makeArrow("◀", 0,  function(v) steerLeftHeld  = v end)
-    RightArrowBtn = makeArrow("▶", 82, function(v) steerRightHeld = v end)
+    LeftArrowBtn  = makeArrow("◀", function(v) steerLeftHeld  = v end)
+    RightArrowBtn = makeArrow("▶", function(v) steerRightHeld = v end)
+    layoutCarArrows()
 end
 
 local function stepCarHud(car, seat)
@@ -1109,21 +1127,22 @@ local function stepCarHud(car, seat)
 
     if VortexGui then ensureCarArrows() end
     if CarArrowFrame then
+        layoutCarArrows()
         CarArrowFrame.Visible = (Config.carHudEnabled and seat ~= nil)
     end
 
     if Config.carHudEnabled and car and seat then
-        local steer = (steerRightHeld and 1 or 0) - (steerLeftHeld and 1 or 0)
-        if seat:IsA("VehicleSeat") then
-            pcall(function() seat.SteerFloat = steer end)
+        if steerLeftHeld ~= prevLeftKey then
+            prevLeftKey = steerLeftHeld
+            sendSteerKey(Enum.KeyCode.A, steerLeftHeld)
         end
-        local steering = car:FindFirstChild("Steering")
-        local rack = steering and steering:FindFirstChild("Rack")
-        if rack and rack:IsA("PrismaticConstraint") then
-            local len = tonumber(steering:GetAttribute("steeringRackLength")) or 1
-            pcall(function() rack.TargetPosition = steer * len end)
+        if steerRightHeld ~= prevRightKey then
+            prevRightKey = steerRightHeld
+            sendSteerKey(Enum.KeyCode.D, steerRightHeld)
         end
     else
+        if prevLeftKey then prevLeftKey = false; sendSteerKey(Enum.KeyCode.A, false) end
+        if prevRightKey then prevRightKey = false; sendSteerKey(Enum.KeyCode.D, false) end
         steerLeftHeld, steerRightHeld = false, false
     end
 
@@ -1150,6 +1169,31 @@ local function stepCarHud(car, seat)
         carHudOrig = nil
     end
 end
+
+track(RunService.Stepped:Connect(function()
+    if not Config.carHudEnabled then return end
+    local car, seat = getSeatCar()
+    if not (car and seat) then return end
+    local steer = (steerRightHeld and 1 or 0) - (steerLeftHeld and 1 or 0)
+    if steer == 0 then return end
+
+    if seat:IsA("VehicleSeat") then
+        pcall(function() seat.SteerFloat = steer end)
+    end
+    local steering = car:FindFirstChild("Steering")
+    local rack = steering and steering:FindFirstChild("Rack")
+    if rack and rack:IsA("PrismaticConstraint") then
+        local len = tonumber(steering:GetAttribute("steeringRackLength")) or 1
+        pcall(function() rack.TargetPosition = steer * len end)
+    end
+    -- Giro directo sobre el eje Y mientras se mueve el vehículo
+    local spd = seat.AssemblyLinearVelocity.Magnitude
+    if spd > 2 then
+        local dirSign = (seat.CFrame.LookVector:Dot(seat.AssemblyLinearVelocity) >= 0) and 1 or -1
+        local av = seat.AssemblyAngularVelocity
+        seat.AssemblyAngularVelocity = Vector3.new(av.X, -steer * Config.carHudSteer * dirSign, av.Z)
+    end
+end))
 
 local function stepMobility(char, hrp, seat, dt)
     if not char or seat then return end
@@ -1771,6 +1815,10 @@ Tabs.misc = function()
     toggleRow("Boost de velocidad", "carBoostEnabled")
     sliderRow("Velocidad Boost", "carBoostSpeed", 60, 250, 10)
     toggleRow("HUD Vehículo mejorado", "carHudEnabled")
+    sliderRow("Tamaño Flechas", "carHudSize", 48, 96, 4)
+    sliderRow("Posición X Flechas", "carHudX", 8, 200, 4)
+    sliderRow("Altura Y Flechas", "carHudY", 50, 220, 4)
+    sliderRow("Fuerza de giro", "carHudSteer", 1.0, 4.0, 0.2)
     section("Underground")
     toggleRow("Bajo el mapa", "voidEnabled", function(v)
         task.spawn(function()
