@@ -186,7 +186,7 @@ local function applyPaint(bike)
     appliedPaint[bike] = Config.paintTheme
 end
 
-local function stepBikeMods()
+local function stepBikeMods(dt)
     local bike, seat = getBike()
     if not (bike and seat) then return end
 
@@ -199,8 +199,21 @@ local function stepBikeMods()
         end
         pcall(function()
             bike:SetAttribute("TopSpeedKphMax", Config.bikeSpeed)
-            seat:SetAttribute("BA_R", Config.bikeSpeed)
         end)
+        local thr = seat:IsA("VehicleSeat") and seat.ThrottleFloat or 0
+        if thr > 0.05 then
+            local fwd = Vector3.new(seat.CFrame.LookVector.X, 0, seat.CFrame.LookVector.Z)
+            if fwd.Magnitude > 0.01 then
+                fwd = fwd.Unit
+                local curVel = seat.AssemblyLinearVelocity
+                local flatSpd = Vector3.new(curVel.X, 0, curVel.Z).Magnitude
+                local targetSpd = Config.bikeSpeed * 0.85
+                if flatSpd < targetSpd then
+                    local nextSpd = math.min(flatSpd + (140 * math.min(dt or 0.016, 0.05)), targetSpd)
+                    seat.AssemblyLinearVelocity = Vector3.new(fwd.X * nextSpd, curVel.Y, fwd.Z * nextSpd)
+                end
+            end
+        end
     elseif origBike[bike] then
         local o = origBike[bike]
         pcall(function()
@@ -214,7 +227,7 @@ local function stepBikeMods()
         pcall(function()
             for _, d in ipairs(bike:GetDescendants()) do
                 if d:IsA("BasePart") and (d.Name:lower():find("wheel") or d.Name:lower():find("tire")) then
-                    d.CustomPhysicalProperties = PhysicalProperties.new(1.2, 2.0, 0, 1, 1)
+                    d.CustomPhysicalProperties = PhysicalProperties.new(0.7, 1.4, 0, 1, 1)
                 end
             end
         end)
