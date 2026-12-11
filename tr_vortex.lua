@@ -68,7 +68,7 @@ pcall(loadConfig)
 local PAINT_THEMES = { "Original", "MotoGP Red", "Carbon & Gold", "Neon Cyan", "Stealth Black" }
 local THEME_COLORS = {
     ["MotoGP Red"]    = { body = Color3.fromRGB(220, 25, 35),  accent = Color3.fromRGB(245, 245, 245), mat = Enum.Material.SmoothPlastic },
-    ["Carbon & Gold"] = { body = Color3.fromRGB(28, 30, 35),   accent = Color3.fromRGB(255, 195, 45),  mat = Enum.Material.CarbonFiber },
+    ["Carbon & Gold"] = { body = Color3.fromRGB(28, 30, 35),   accent = Color3.fromRGB(255, 195, 45),  mat = Enum.Material.DiamondPlate },
     ["Neon Cyan"]     = { body = Color3.fromRGB(18, 22, 30),   accent = Color3.fromRGB(0, 235, 255),   mat = Enum.Material.SmoothPlastic },
     ["Stealth Black"] = { body = Color3.fromRGB(15, 15, 18),   accent = Color3.fromRGB(60, 65, 75),    mat = Enum.Material.Metal },
 }
