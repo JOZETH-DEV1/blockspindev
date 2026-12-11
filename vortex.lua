@@ -52,10 +52,10 @@ local Config = {
     aimWallCheck = true, aimSafeZoneCheck = true, aimPrediction = 0, aimBulletSpeed = 300,
     hitboxEnabled = false, hitboxScale = 2.5, hitboxVisibleOnly = true,
     voidEnabled = false, voidDepth = 6.5,
-    carBoostEnabled = false, carBoostSpeed = 120,
+    carBoostEnabled = false, carBoostSpeed = 120, carHudEnabled = false,
     antiRagdoll = false,
-    speedEnabled = false, walkSpeed = 32, slideMode = true,
-    jumpEnabled = false, jumpPower = 50,
+    speedEnabled = false, walkSpeed = 28, slideMode = true,
+    jumpEnabled = false, jumpPower = 38,
     autoMinigame = false,
 }
 local function track(c) table.insert(Connections, c); return c end
@@ -903,6 +903,7 @@ function Void.exit()
 end
 
 local CarOrigMotors = {}
+local CarOrigWheels = {}
 local MOTOR_ATTRS = {"forwardMaxSpeed", "nitroMaxSpeed", "acceleration", "nitroAcceleration", "maxSpeedTorque"}
 
 local function restoreCarMotors(motors)
@@ -914,7 +915,39 @@ local function restoreCarMotors(motors)
     CarOrigMotors[motors] = nil
 end
 
+local function restoreCarWheels(wheels)
+    local orig = wheels and CarOrigWheels[wheels]
+    if not orig then return end
+    pcall(function()
+        wheels:SetAttribute("slipThreshold", orig.slip)
+        wheels:SetAttribute("staticFriction", orig.sf)
+        wheels:SetAttribute("kineticFriction", orig.kf)
+    end)
+    CarOrigWheels[wheels] = nil
+end
+
 local function applyCarBoost(car, seat, char)
+    local wheels = car and car:FindFirstChild("Wheels")
+    if wheels then
+        if not CarOrigWheels[wheels] then
+            CarOrigWheels[wheels] = {
+                slip = wheels:GetAttribute("slipThreshold"),
+                sf   = wheels:GetAttribute("staticFriction"),
+                kf   = wheels:GetAttribute("kineticFriction"),
+            }
+        end
+        pcall(function()
+            wheels:SetAttribute("slipThreshold", 100)
+            wheels:SetAttribute("staticFriction", 2.2)
+            wheels:SetAttribute("kineticFriction", 1.8)
+            for _, w in ipairs(wheels:GetChildren()) do
+                if w:IsA("BasePart") then
+                    w.CustomPhysicalProperties = PhysicalProperties.new(1, 2.0, 0, 1, 1)
+                end
+            end
+        end)
+    end
+
     local motors = car and car:FindFirstChild("Motors")
     if motors then
         if not CarOrigMotors[motors] then
@@ -923,12 +956,13 @@ local function applyCarBoost(car, seat, char)
             CarOrigMotors[motors] = saved
         end
         local spd = Config.carBoostSpeed
+        local baseTorque = tonumber(CarOrigMotors[motors].maxSpeedTorque) or 5000
         pcall(function()
             motors:SetAttribute("forwardMaxSpeed", spd)
             motors:SetAttribute("nitroMaxSpeed", spd + 20)
-            motors:SetAttribute("acceleration", math.max(spd * 0.9, 60))
-            motors:SetAttribute("nitroAcceleration", math.max(spd * 1.2, 100))
-            motors:SetAttribute("maxSpeedTorque", 25000)
+            motors:SetAttribute("acceleration", math.clamp(spd * 0.45, 45, 85))
+            motors:SetAttribute("nitroAcceleration", math.clamp(spd * 0.6, 65, 110))
+            motors:SetAttribute("maxSpeedTorque", math.max(baseTorque, 7500))
             motors:SetAttribute("_nitro", 1)
         end)
         return
@@ -997,23 +1031,51 @@ local function stepAntiRagdoll(char)
     end
 end
 
-local function stepMobility(char, hrp, seat)
+local carHudOrig = nil
+local function stepCarHud()
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    local vg = pg and pg:FindFirstChild("VehicleGui")
+    local tg = vg and vg:FindFirstChild("VehicleTouchGui")
+    if not tg then return end
+
+    local sc = tg:FindFirstChildOfClass("UIScale")
+    local ctrls = tg:FindFirstChild("Controls")
+    local wheel = tg:FindFirstChild("Wheel")
+
+    if Config.carHudEnabled then
+        if not carHudOrig then
+            carHudOrig = {
+                scale = sc and sc.Scale or 1,
+                cPos  = ctrls and ctrls.Position or nil,
+                wPos  = wheel and wheel.Position or nil,
+            }
+        end
+        if sc then pcall(function() sc.Scale = 1.22 end) end
+        if ctrls then
+            pcall(function() ctrls.Position = UDim2.new(1, -18, 1, -18) end)
+        end
+        if wheel then
+            pcall(function() wheel.Position = UDim2.new(0, 18, 1, -18) end)
+        end
+    elseif carHudOrig then
+        if sc and carHudOrig.scale then pcall(function() sc.Scale = carHudOrig.scale end) end
+        if ctrls and carHudOrig.cPos then pcall(function() ctrls.Position = carHudOrig.cPos end) end
+        if wheel and carHudOrig.wPos then pcall(function() wheel.Position = carHudOrig.wPos end) end
+        carHudOrig = nil
+    end
+end
+
+local function stepMobility(char, hrp, seat, dt)
     if not char or seat then return end
     local hum = char:FindFirstChildOfClass("Humanoid")
     if not hum then return end
 
-    if Config.speedEnabled then
-        if origWalkSpeed == nil then
-            origWalkSpeed = LocalPlayer:GetAttribute("MaxWalkSpeed") or 8
+    if Config.speedEnabled and hrp and hum.MoveDirection.Magnitude > 0.05 then
+        local extra = math.max(Config.walkSpeed - 12, 0)
+        if extra > 0 and dt then
+            local step = hum.MoveDirection.Unit * (extra * math.min(dt, 0.05))
+            hrp.CFrame = hrp.CFrame + Vector3.new(step.X, 0, step.Z)
         end
-        pcall(function() LocalPlayer:SetAttribute("MaxWalkSpeed", Config.walkSpeed) end)
-        if Config.slideMode and hrp and hum.MoveDirection.Magnitude > 0.05 then
-            local md = hum.MoveDirection.Unit * Config.walkSpeed
-            hrp.AssemblyLinearVelocity = Vector3.new(md.X, hrp.AssemblyLinearVelocity.Y, md.Z)
-        end
-    elseif origWalkSpeed ~= nil then
-        pcall(function() LocalPlayer:SetAttribute("MaxWalkSpeed", origWalkSpeed) end)
-        origWalkSpeed = nil
     end
 
     if Config.jumpEnabled then
@@ -1034,18 +1096,22 @@ local function stepMobility(char, hrp, seat)
     end
 end
 
-track(RunService.Heartbeat:Connect(function()
+track(RunService.Heartbeat:Connect(function(dt)
     local char = LocalPlayer.Character
     local hrp  = char and char:FindFirstChild("HumanoidRootPart")
     local car, seat = getSeatCar()
 
     stepAntiRagdoll(char)
-    stepMobility(char, hrp, seat)
+    stepMobility(char, hrp, seat, dt)
+    stepCarHud()
 
     if Config.carBoostEnabled and car and seat then
         applyCarBoost(car, seat, char)
     else
         for m in pairs(CarOrigMotors) do restoreCarMotors(m) end
+    for w in pairs(CarOrigWheels) do restoreCarWheels(w) end
+    Config.carHudEnabled = false; pcall(stepCarHud)
+        for w in pairs(CarOrigWheels) do restoreCarWheels(w) end
     end
 
     if not Void.active then return end
@@ -1619,6 +1685,7 @@ Tabs.misc = function()
     section("Vehículo")
     toggleRow("Boost de velocidad", "carBoostEnabled")
     sliderRow("Velocidad Boost", "carBoostSpeed", 60, 250, 10)
+    toggleRow("HUD Vehículo mejorado", "carHudEnabled")
     section("Underground")
     toggleRow("Bajo el mapa", "voidEnabled", function(v)
         task.spawn(function()
@@ -1628,10 +1695,9 @@ Tabs.misc = function()
     sliderRow("Profundidad", "voidDepth", 5, 15, 0.5)
     section("Movilidad")
     toggleRow("Velocidad / Slide", "speedEnabled")
-    toggleRow("Modo Deslizar (Slide)", "slideMode")
-    sliderRow("Velocidad", "walkSpeed", 12, 80, 2)
+    sliderRow("Velocidad", "walkSpeed", 12, 50, 2)
     toggleRow("Salto mejorado", "jumpEnabled")
-    sliderRow("Fuerza de salto", "jumpPower", 23, 100, 2)
+    sliderRow("Fuerza de salto", "jumpPower", 23, 55, 2)
     section("Combate")
     toggleRow("Anti-Ragdoll (golpes)", "antiRagdoll")
     section("Minijuegos")
@@ -1708,6 +1774,8 @@ local function unload()
     for plr in pairs(Hitbox.orig) do restoreHitbox(plr) end
     Hitbox.orig = {}
     for m in pairs(CarOrigMotors) do restoreCarMotors(m) end
+    for w in pairs(CarOrigWheels) do restoreCarWheels(w) end
+    Config.carHudEnabled = false; pcall(stepCarHud)
     if origWalkSpeed ~= nil then pcall(function() LocalPlayer:SetAttribute("MaxWalkSpeed", origWalkSpeed) end) end
     if origJumpPower ~= nil and LocalPlayer.Character then
         local hum = LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
