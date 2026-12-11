@@ -29,9 +29,9 @@ local Config = {
     autoRace     = false,
     selectedRace = "GP Track",
     autoDelivery = false,
-    travelSpeed  = 110,
+    travelSpeed  = 320,
     countdownWait = 7.0,
-    cpDelay      = 0.8,
+    cpDelay      = 0.25,
     bikeBoost    = false,
     bikeSpeed    = 320,
     antiWobble   = true,
@@ -185,8 +185,8 @@ local function moveTo(targetPos, lookAtPos)
         end
     end
 
-    local speed = math.clamp(Config.travelSpeed, 40, 180)
-    local dur = math.clamp(dist / speed, 0.35, 25)
+    local speed = math.clamp(Config.travelSpeed, 100, 450)
+    local dur = math.clamp(dist / speed, 0.15, 25)
     if bike and seat then
         local startPos = bike:GetPivot().Position
         local t0 = os.clock()
@@ -724,8 +724,8 @@ raceBtn = buttonRow(formatRaceBtn(), function()
 end)
 
 sliderRow("Espera salida (s)", "countdownWait", 5, 10, 0.5)
-sliderRow("Velocidad viaje", "travelSpeed", 40, 180, 10)
-sliderRow("Delay Checkpoint (s)", "cpDelay", 0.3, 2.5, 0.1)
+sliderRow("Velocidad viaje", "travelSpeed", 150, 450, 10)
+sliderRow("Delay Checkpoint (s)", "cpDelay", 0.1, 1.5, 0.05)
 
 local statusLbl = Instance.new("TextLabel")
 statusLbl.Size = UDim2.new(1, 0, 0, 18)
