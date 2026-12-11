@@ -54,7 +54,7 @@ local Config = {
     aimWallCheck = true, aimSafeZoneCheck = true, aimPrediction = 0, aimBulletSpeed = 300,
     hitboxEnabled = false, hitboxScale = 2.5, hitboxVisibleOnly = true,
     voidEnabled = false, voidDepth = 6.5,
-    carBoostEnabled = false, carBoostSpeed = 120, noCarDamage = false,
+    carBoostEnabled = false, carBoostSpeed = 110,
     carHudEnabled = false, carHudEditMode = false, carHudSize = 68, carHudScale = 1.15, carHudSteer = 2.0,
     antiRagdoll = false,
     speedEnabled = false, walkSpeed = 28, slideMode = true,
@@ -981,23 +981,11 @@ local function restoreCarWheels(wheels)
 end
 
 local function applyCarBoost(car, seat, char)
-    -- Anti-volcadura / deslizamiento estable
-    if seat then
-        local av = seat.AssemblyAngularVelocity
-        seat.AssemblyAngularVelocity = Vector3.new(0, av.Y, 0)
-        if seat.CFrame.UpVector.Y < 0.85 then
-            local p = car:GetPivot().Position
-            local lv = seat.CFrame.LookVector
-            local flat = Vector3.new(lv.X, 0, lv.Z)
-            if flat.Magnitude > 0.05 then
-                car:PivotTo(CFrame.lookAt(p, p + flat.Unit))
-            end
-        end
-    end
     local redress = car and car:FindFirstChild("Redress")
     if redress then
         pcall(function()
-            redress:SetAttribute("redressResponsiveness", 100)
+            redress:SetAttribute("redressMaxTorque", 1000000)
+            redress:SetAttribute("redressResponsiveness", 50)
             redress:SetAttribute("maxTimeFlipped", 0)
         end)
     end
@@ -1012,12 +1000,12 @@ local function applyCarBoost(car, seat, char)
             }
         end
         pcall(function()
-            wheels:SetAttribute("slipThreshold", 100)
-            wheels:SetAttribute("staticFriction", 2.2)
-            wheels:SetAttribute("kineticFriction", 1.8)
+            wheels:SetAttribute("slipThreshold", 40)
+            wheels:SetAttribute("staticFriction", 0.8)
+            wheels:SetAttribute("kineticFriction", 0.65)
             for _, w in ipairs(wheels:GetChildren()) do
                 if w:IsA("BasePart") then
-                    w.CustomPhysicalProperties = PhysicalProperties.new(1, 2.0, 0, 1, 1)
+                    w.CustomPhysicalProperties = PhysicalProperties.new(1, 0.7, 0, 1, 1)
                 end
             end
         end)
@@ -1112,21 +1100,29 @@ local CarArrowFrame, LeftArrowBtn, RightArrowBtn, ArrowDragLabel = nil, nil, nil
 local arrowDrag, ctrlDrag = nil, nil
 
 local function attachSimpleDrag(frame, onMoved)
-    local dd
-    pcall(function()
-        dd = Instance.new("UIDragDetector")
-        dd.Parent = frame
-    end)
-    if dd then return dd end
-    -- Fallback touch drag
+    -- Overlay encima de los botones hijos para que el dedo siempre agarre el drag
+    local overlay = Instance.new("TextButton")
+    overlay.Name = "VortexDragOverlay"
+    overlay.Size = UDim2.new(1, 0, 1, 0)
+    overlay.BackgroundColor3 = Color3.fromRGB(124, 92, 255)
+    overlay.BackgroundTransparency = 0.72
+    overlay.BorderSizePixel = 0
+    overlay.Text = "MOVER"
+    overlay.Font = Enum.Font.GothamBold
+    overlay.TextSize = 11
+    overlay.TextColor3 = Color3.new(1, 1, 1)
+    overlay.ZIndex = 20
+    overlay.Active = true
+    overlay.Parent = frame
+
     local dragging, startInput, startPos = false, nil, nil
-    local c1 = frame.InputBegan:Connect(function(i)
-        if Config.carHudEditMode and (i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1) then
+    local c1 = overlay.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
             dragging = true; startInput = i.Position; startPos = frame.Position
         end
     end)
     local c2 = UserInputService.InputChanged:Connect(function(i)
-        if dragging and Config.carHudEditMode and (i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseMovement) then
+        if dragging and (i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseMovement) then
             local d = i.Position - startInput
             frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
             if onMoved then onMoved(frame.Position) end
@@ -1137,7 +1133,12 @@ local function attachSimpleDrag(frame, onMoved)
             dragging = false
         end
     end)
-    return { Destroy = function() c1:Disconnect(); c2:Disconnect(); c3:Disconnect() end }
+    return {
+        Destroy = function()
+            c1:Disconnect(); c2:Disconnect(); c3:Disconnect()
+            pcall(function() overlay:Destroy() end)
+        end
+    }
 end
 
 local function layoutCarArrows()
@@ -1333,16 +1334,6 @@ track(RunService.Heartbeat:Connect(function(dt)
     stepAntiRagdoll(char)
     stepMobility(char, hrp, seat, dt)
     stepCarHud(car, seat)
-
-    if Config.noCarDamage and car then
-        pcall(function()
-            local hp = tonumber(car:GetAttribute("Health"))
-            if hp and hp < 2000 then car:SetAttribute("Health", 2000) end
-            for _, p in ipairs(car:GetDescendants()) do
-                if p:IsA("BasePart") then p.CanTouch = false end
-            end
-        end)
-    end
 
     if Config.carBoostEnabled and car and seat then
         applyCarBoost(car, seat, char)
@@ -1925,8 +1916,7 @@ end
 Tabs.misc = function()
     section("Vehículo")
     toggleRow("Boost de velocidad", "carBoostEnabled")
-    sliderRow("Velocidad Boost", "carBoostSpeed", 60, 250, 10)
-    toggleRow("No Car Damage (Anti-choque)", "noCarDamage")
+    sliderRow("Velocidad Boost", "carBoostSpeed", 60, 115, 5)
     toggleRow("HUD Vehículo (Flechas ◀ ▶)", "carHudEnabled")
     toggleRow("Mover HUD (Arrastrar)", "carHudEditMode")
     sliderRow("Tamaño Flechas", "carHudSize", 48, 96, 4)
