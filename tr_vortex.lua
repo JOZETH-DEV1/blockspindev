@@ -1,6 +1,7 @@
 --[[
     Vortex TR Legacy (The Ride) — Mobile / Delta
-    - Auto Delivery Farm (OrderBoard_City -> Accept -> Active Pad -> Hand Over)
+    - Auto Race Farm (Mountain Race $53k, Around The World $38k, GP Track $28.5k, etc.)
+    - Auto Delivery Farm (OrderBoard_City -> Pads)
     - Bike Mods (TopSpeed / BA_R, Anti-DeathWobble, No TyreBlowout, Infinite Fuel)
     - Auto-Save / Auto-Load Config
 ]]
@@ -25,9 +26,12 @@ local Connections = {}
 local function track(c) table.insert(Connections, c); return c end
 
 local Config = {
+    autoRace     = false,
+    selectedRace = "Mountain Race",
     autoDelivery = false,
-    travelSpeed  = 90,
+    travelSpeed  = 140,
     instantTP    = false,
+    cpDelay      = 0.12,
     bikeBoost    = false,
     bikeSpeed    = 400,
     antiWobble   = true,
@@ -40,7 +44,7 @@ local function saveConfig()
     if not writefile then return end
     local data = {}
     for k, v in pairs(Config) do
-        if k ~= "autoDelivery" and (type(v) == "boolean" or type(v) == "number" or type(v) == "string") then
+        if k ~= "autoDelivery" and k ~= "autoRace" and (type(v) == "boolean" or type(v) == "number" or type(v) == "string") then
             data[k] = v
         end
     end
@@ -56,7 +60,7 @@ local function loadConfig()
     local okD, data = pcall(function() return HttpService:JSONDecode(raw) end)
     if not (okD and type(data) == "table") then return end
     for k, v in pairs(data) do
-        if Config[k] ~= nil and k ~= "autoDelivery" and type(v) == type(Config[k]) then
+        if Config[k] ~= nil and k ~= "autoDelivery" and k ~= "autoRace" and type(v) == type(Config[k]) then
             Config[k] = v
         end
     end
@@ -108,7 +112,7 @@ end
 track(RunService.Heartbeat:Connect(stepBikeMods))
 
 -- ============================================================
--- [2] AUTO DELIVERY FARM
+-- [2] MOVEMENT & UI HELPERS
 -- ============================================================
 local farmStatus = "Inactivo"
 
@@ -129,7 +133,7 @@ end
 local function clickBtn(btn)
     if not btn then return end
     if getconnections then
-        for _, sigName in ipairs({"Activated", "MouseButton1Click"}) do
+        for _, sigName in ipairs({"Activated", "MouseButton1Click", "MouseButton1Down"}) do
             local ok, sig = pcall(function() return btn[sigName] end)
             if ok and sig then
                 for _, c in ipairs(getconnections(sig)) do pcall(function() c:Fire() end) end
@@ -138,7 +142,28 @@ local function clickBtn(btn)
     end
 end
 
-local function moveTo(targetPos)
+local function clickMatchingIn(root, keywords)
+    if not root then return false end
+    for _, d in ipairs(root:GetDescendants()) do
+        if d:IsA("GuiButton") and d.Visible then
+            local txt = ""
+            if d:IsA("TextButton") then txt = d.Text end
+            for _, lbl in ipairs(d:GetDescendants()) do
+                if lbl:IsA("TextLabel") and lbl.Text ~= "" then txt = txt .. " " .. lbl.Text end
+            end
+            local low = txt:lower()
+            for _, kw in ipairs(keywords) do
+                if low:find(kw, 1, true) then
+                    clickBtn(d)
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
+local function moveTo(targetPos, lookAtPos)
     local char = LocalPlayer.Character
     local hrp  = char and char:FindFirstChild("HumanoidRootPart")
     if not hrp then return false end
@@ -146,13 +171,23 @@ local function moveTo(targetPos)
     local bike, seat = getBike()
     local refPos = seat and seat.Position or hrp.Position
     local dist = (refPos - targetPos).Magnitude
-    if dist <= 10 then return true end
+    if dist <= 8 then return true end
 
     local dest = targetPos + Vector3.new(0, 3, 0)
+    local rotCF
+    if bike and seat then
+        local cur = bike:GetPivot()
+        if lookAtPos then
+            local flat = Vector3.new(lookAtPos.X - dest.X, 0, lookAtPos.Z - dest.Z)
+            rotCF = flat.Magnitude > 0.5 and (CFrame.lookAt(Vector3.zero, flat) ) or (cur - cur.Position)
+        else
+            rotCF = cur - cur.Position
+        end
+    end
+
     if Config.instantTP then
         if bike and seat then
-            local cur = bike:GetPivot()
-            bike:PivotTo(CFrame.new(dest) * (cur - cur.Position))
+            bike:PivotTo(CFrame.new(dest) * rotCF)
             seat.AssemblyLinearVelocity  = Vector3.zero
             seat.AssemblyAngularVelocity = Vector3.zero
         else
@@ -163,21 +198,19 @@ local function moveTo(targetPos)
     end
 
     local speed = math.max(Config.travelSpeed, 30)
-    local dur = math.clamp(dist / speed, 0.25, 18)
+    local dur = math.clamp(dist / speed, 0.1, 18)
     if bike and seat then
-        local cur = bike:GetPivot()
-        local startPos = cur.Position
-        local rot = cur - cur.Position
+        local startPos = bike:GetPivot().Position
         local t0 = os.clock()
-        while os.clock() - t0 < dur and bike.Parent and Config.autoDelivery do
+        while os.clock() - t0 < dur and bike.Parent and (Config.autoRace or Config.autoDelivery) do
             local a = math.clamp((os.clock() - t0) / dur, 0, 1)
-            bike:PivotTo(CFrame.new(startPos:Lerp(dest, a)) * rot)
+            bike:PivotTo(CFrame.new(startPos:Lerp(dest, a)) * rotCF)
             seat.AssemblyLinearVelocity  = Vector3.zero
             seat.AssemblyAngularVelocity = Vector3.zero
             RunService.Heartbeat:Wait()
         end
         if bike.Parent then
-            bike:PivotTo(CFrame.new(dest) * rot)
+            bike:PivotTo(CFrame.new(dest) * rotCF)
             seat.AssemblyLinearVelocity  = Vector3.zero
             seat.AssemblyAngularVelocity = Vector3.zero
         end
@@ -190,6 +223,127 @@ local function moveTo(targetPos)
     end
 end
 
+-- ============================================================
+-- [3] AUTO RACE FARM (TimeTrial / Circuit)
+-- ============================================================
+local function scanRaces()
+    local list = {}
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if (obj:IsA("Folder") or obj:IsA("Model")) and obj:GetAttribute("FriendlyName") then
+            local startArea = obj:FindFirstChild("StartingArea")
+            local cps = obj:FindFirstChild("Checkpoints")
+            if startArea and cps then
+                table.insert(list, {
+                    name   = tostring(obj:GetAttribute("FriendlyName")),
+                    reward = tonumber(obj:GetAttribute("reward")) or 0,
+                    laps   = tonumber(obj:GetAttribute("numberOfLaps")) or 1,
+                    folder = obj,
+                    start  = startArea,
+                    cps    = cps,
+                })
+            end
+        end
+    end
+    table.sort(list, function(a, b) return a.reward > b.reward end)
+    return list
+end
+
+local Races = scanRaces()
+
+local function getRaceByName(name)
+    if #Races == 0 then Races = scanRaces() end
+    for _, r in ipairs(Races) do
+        if r.name == name then return r end
+    end
+    return Races[1]
+end
+
+local function getSortedCheckpoints(cpsFolder)
+    local arr = {}
+    for _, ch in ipairs(cpsFolder:GetChildren()) do
+        local n = tonumber(ch.Name:match("%d+")) or 9999
+        local pos = ch:IsA("BasePart") and ch.Position or ch:GetPivot().Position
+        table.insert(arr, { idx = n, inst = ch, pos = pos })
+    end
+    table.sort(arr, function(a, b) return a.idx < b.idx end)
+    return arr
+end
+
+local function getRacingUI()
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    local rui = pg and pg:FindFirstChild("RacingUI")
+    local mf  = rui and rui:FindFirstChild("MainFrame")
+    return rui, mf, mf and mf:FindFirstChild("MenuPanel"), mf and mf:FindFirstChild("RacePanel")
+end
+
+local function touchPart(part)
+    if not firetouchinterest then return end
+    local bike, seat = getBike()
+    local char = LocalPlayer.Character
+    local toucher = seat or (char and char:FindFirstChild("HumanoidRootPart"))
+    if not toucher then return end
+    local targetPart = part:IsA("BasePart") and part or part:FindFirstChildOfClass("BasePart", true)
+    if targetPart then
+        pcall(firetouchinterest, toucher, targetPart, 0)
+        pcall(firetouchinterest, toucher, targetPart, 1)
+    end
+end
+
+local function runAutoRace()
+    local race = getRaceByName(Config.selectedRace)
+    if not race then
+        farmStatus = "No se encontraron carreras"
+        task.wait(2)
+        return
+    end
+
+    local _, _, menuPanel, racePanel = getRacingUI()
+    if not (racePanel and racePanel.Visible) then
+        farmStatus = "Yendo a " .. race.name
+        local sPos = race.start:IsA("BasePart") and race.start.Position or race.start:GetPivot().Position
+        moveTo(sPos)
+        touchPart(race.start)
+        task.wait(0.6)
+
+        _, _, menuPanel, racePanel = getRacingUI()
+        if menuPanel and menuPanel.Visible then
+            farmStatus = "Iniciando Time Trial..."
+            clickMatchingIn(menuPanel, {"time trial", "timetrial", "solo"})
+            task.wait(0.35)
+            clickMatchingIn(menuPanel, {"start", "begin", "race", "play", "create"})
+            task.wait(0.6)
+        end
+        return
+    end
+
+    -- Carrera activa: recorrer checkpoints en orden
+    local cps = getSortedCheckpoints(race.cps)
+    if #cps == 0 then
+        farmStatus = "Sin checkpoints"
+        task.wait(1)
+        return
+    end
+
+    for lap = 1, math.max(race.laps, 1) do
+        if not Config.autoRace then break end
+        for i, cp in ipairs(cps) do
+            if not Config.autoRace then break end
+            _, _, _, racePanel = getRacingUI()
+            if not (racePanel and racePanel.Visible) then return end
+
+            farmStatus = string.format("%s · L%d CP %d/%d", race.name, lap, i, #cps)
+            local nextCp = cps[i + 1] or cps[1]
+            moveTo(cp.pos, nextCp and nextCp.pos or nil)
+            touchPart(cp.inst)
+            task.wait(Config.cpDelay)
+        end
+    end
+    task.wait(0.5)
+end
+
+-- ============================================================
+-- [4] AUTO DELIVERY FARM
+-- ============================================================
 local function isOrderActive()
     local pg = LocalPlayer:FindFirstChild("PlayerGui")
     local dui = pg and pg:FindFirstChild("DeliveryUI")
@@ -226,8 +380,7 @@ local function acceptOrder(dui)
             if d:IsA("GuiButton") and d.Visible then
                 clickBtn(d)
                 task.wait(0.3)
-                local active = isOrderActive()
-                if active then break end
+                if isOrderActive() then break end
             end
         end
     end
@@ -238,7 +391,6 @@ local function findTargetPad(dui)
     local pads = ds and ds:FindFirstChild("Pads")
     if not pads then return nil, nil end
 
-    -- 1. Si ActiveNPCs tiene un modelo, buscar el Pad más cercano a ese NPC
     local npcs = ds:FindFirstChild("ActiveNPCs")
     local npcPos = nil
     if npcs then
@@ -248,7 +400,6 @@ local function findTargetPad(dui)
         end
     end
 
-    -- 2. Leer distancia objetivo en DeliveryUI.Hud.Dist si está disponible
     local hud = dui and dui:FindFirstChild("Hud")
     local strip = dui and dui:FindFirstChild("HudStrip")
     local distLbl = (hud and hud.Visible and hud:FindFirstChild("Dist")) or (strip and strip:FindFirstChild("Dist"))
@@ -279,8 +430,14 @@ end
 
 task.spawn(function()
     while true do
-        task.wait(0.4)
-        if Config.autoDelivery then
+        task.wait(0.35)
+        if Config.autoRace then
+            local ok, err = pcall(runAutoRace)
+            if not ok then
+                farmStatus = "Error Race: " .. tostring(err):sub(1, 24)
+                task.wait(1.5)
+            end
+        elseif Config.autoDelivery then
             local ok, err = pcall(function()
                 local active, dui = isOrderActive()
                 if not active then
@@ -300,7 +457,7 @@ task.spawn(function()
                 end
             end)
             if not ok then
-                farmStatus = "Error: " .. tostring(err):sub(1, 26)
+                farmStatus = "Error Deliv: " .. tostring(err):sub(1, 24)
                 task.wait(1.5)
             end
         else
@@ -310,7 +467,7 @@ task.spawn(function()
 end)
 
 -- ============================================================
--- [3] GUI
+-- [5] GUI
 -- ============================================================
 local C_BG, C_PANEL, C_ROW = Color3.fromRGB(16,18,22), Color3.fromRGB(24,27,33), Color3.fromRGB(30,34,41)
 local C_ACCENT, C_TEXT, C_SUB = Color3.fromRGB(43, 200, 120), Color3.fromRGB(230,232,238), Color3.fromRGB(150,155,165)
@@ -327,7 +484,7 @@ if not uiP then uiP = pcall(function() Gui.Parent = game:GetService("CoreGui") e
 if not uiP then Gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
 
 local Root = Instance.new("Frame")
-Root.Size = UDim2.fromOffset(270, 330)
+Root.Size = UDim2.fromOffset(275, 360)
 Root.Position = UDim2.new(0, 24, 0, 60)
 Root.BackgroundColor3 = C_BG
 Root.BorderSizePixel = 0
@@ -342,7 +499,7 @@ Header.Size = UDim2.new(1, 0, 0, 30)
 Header.BackgroundColor3 = C_PANEL
 Header.BorderSizePixel = 0
 Header.Parent = Root
-local hc = Instance.new("UICorner"); hc.CornerRadius = UDim.new(0, 8); hc.Parent = Header
+Instance.new("UICorner", Header).CornerRadius = UDim.new(0, 8)
 
 local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -60, 1, 0)
@@ -556,10 +713,28 @@ local function buttonRow(label, cb, color)
     return btn
 end
 
-section("Auto Delivery Farm")
-toggleRow("Auto Entregas (Delivery)", "autoDelivery")
+section("Auto Race Farm (Carreras)")
+toggleRow("Auto Carreras (Time Trial)", "autoRace")
+local raceBtn
+local function formatRaceBtn()
+    local r = getRaceByName(Config.selectedRace)
+    return r and string.format("Pista: %s ($%d)", r.name, r.reward) or ("Pista: " .. Config.selectedRace)
+end
+local raceIdx = 1
+for i, r in ipairs(Races) do if r.name == Config.selectedRace then raceIdx = i end end
+raceBtn = buttonRow(formatRaceBtn(), function()
+    if #Races == 0 then Races = scanRaces() end
+    if #Races == 0 then return end
+    raceIdx = (raceIdx % #Races) + 1
+    Config.selectedRace = Races[raceIdx].name
+    raceBtn.Text = formatRaceBtn()
+    saveConfig()
+end)
+
 toggleRow("TP Instantáneo (vs Suave)", "instantTP")
-sliderRow("Velocidad viaje", "travelSpeed", 40, 220, 10)
+sliderRow("Velocidad viaje", "travelSpeed", 40, 280, 10)
+sliderRow("Delay Checkpoint (s)", "cpDelay", 0.05, 0.5, 0.05)
+
 local statusLbl = Instance.new("TextLabel")
 statusLbl.Size = UDim2.new(1, 0, 0, 18)
 statusLbl.BackgroundTransparency = 1
@@ -577,6 +752,9 @@ task.spawn(function()
     end
 end)
 
+section("Auto Delivery (Opcional)")
+toggleRow("Auto Entregas (Delivery)", "autoDelivery")
+
 section("Moto Mods")
 toggleRow("Top Speed Boost", "bikeBoost")
 sliderRow("Velocidad Máx (KPH)", "bikeSpeed", 250, 600, 10)
@@ -585,11 +763,12 @@ toggleRow("Sin pinchazos (No Blowout)", "noBlowout")
 toggleRow("Gasolina infinita", "infFuel")
 
 section("Teleports")
-buttonRow("Ir a OrderBoard (Entregas)", function()
+buttonRow("Ir a carrera seleccionada", function()
     task.spawn(function()
-        local ds = Workspace:FindFirstChild("DeliverySystem")
-        local b = ds and ds:FindFirstChild("Pickups") and ds.Pickups:FindFirstChild("OrderBoard_City")
-        if b then moveTo(b:IsA("BasePart") and b.Position or b:GetPivot().Position) end
+        local r = getRaceByName(Config.selectedRace)
+        if r and r.start then
+            moveTo(r.start:IsA("BasePart") and r.start.Position or r.start:GetPivot().Position)
+        end
     end)
 end)
 
@@ -601,6 +780,7 @@ buttonRow("Unload script", function()
 end, Color3.fromRGB(80, 30, 40))
 
 local function unload()
+    Config.autoRace = false
     Config.autoDelivery = false
     Config.bikeBoost = false
     pcall(stepBikeMods)
