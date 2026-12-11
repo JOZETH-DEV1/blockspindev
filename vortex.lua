@@ -42,6 +42,7 @@ local Info        = { cache = {} }
 local Whitelist   = {}
 local CurrentTarget = nil
 local LastAimPos    = nil
+local VortexGui     = nil
 
 local Config = {
     espEnabled = false, espBox = true, espName = true, espDist = true,
@@ -927,6 +928,27 @@ local function restoreCarWheels(wheels)
 end
 
 local function applyCarBoost(car, seat, char)
+    -- Anti-volcadura / deslizamiento estable
+    if seat then
+        local av = seat.AssemblyAngularVelocity
+        seat.AssemblyAngularVelocity = Vector3.new(0, av.Y, 0)
+        if seat.CFrame.UpVector.Y < 0.85 then
+            local p = car:GetPivot().Position
+            local lv = seat.CFrame.LookVector
+            local flat = Vector3.new(lv.X, 0, lv.Z)
+            if flat.Magnitude > 0.05 then
+                car:PivotTo(CFrame.lookAt(p, p + flat.Unit))
+            end
+        end
+    end
+    local redress = car and car:FindFirstChild("Redress")
+    if redress then
+        pcall(function()
+            redress:SetAttribute("redressResponsiveness", 100)
+            redress:SetAttribute("maxTimeFlipped", 0)
+        end)
+    end
+
     local wheels = car and car:FindFirstChild("Wheels")
     if wheels then
         if not CarOrigWheels[wheels] then
@@ -1032,12 +1054,80 @@ local function stepAntiRagdoll(char)
 end
 
 local carHudOrig = nil
-local function stepCarHud()
+local steerLeftHeld, steerRightHeld = false, false
+local CarArrowFrame, LeftArrowBtn, RightArrowBtn = nil, nil, nil
+
+local function ensureCarArrows()
+    if CarArrowFrame or not VortexGui then return end
+    CarArrowFrame = Instance.new("Frame")
+    CarArrowFrame.Name = "VortexCarArrows"
+    CarArrowFrame.Size = UDim2.fromOffset(152, 68)
+    CarArrowFrame.Position = UDim2.new(0, 20, 1, -94)
+    CarArrowFrame.BackgroundTransparency = 1
+    CarArrowFrame.Visible = false
+    CarArrowFrame.Parent = VortexGui
+
+    local function makeArrow(txt, xPos, onHold)
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.fromOffset(68, 68)
+        b.Position = UDim2.fromOffset(xPos, 0)
+        b.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
+        b.BackgroundTransparency = 0.25
+        b.BorderSizePixel = 0
+        b.Text = txt
+        b.Font = Enum.Font.GothamBold
+        b.TextSize = 26
+        b.TextColor3 = Color3.fromRGB(230, 232, 238)
+        b.AutoButtonColor = false
+        b.Parent = CarArrowFrame
+        local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 14); c.Parent = b
+        local s = Instance.new("UIStroke"); s.Color = Color3.fromRGB(124, 92, 255); s.Thickness = 1.5; s.Parent = b
+
+        b.InputBegan:Connect(function(i)
+            if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
+                onHold(true)
+                b.BackgroundColor3 = Color3.fromRGB(124, 92, 255)
+            end
+        end)
+        b.InputEnded:Connect(function(i)
+            if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
+                onHold(false)
+                b.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
+            end
+        end)
+        return b
+    end
+
+    LeftArrowBtn  = makeArrow("◀", 0,  function(v) steerLeftHeld  = v end)
+    RightArrowBtn = makeArrow("▶", 82, function(v) steerRightHeld = v end)
+end
+
+local function stepCarHud(car, seat)
     local pg = LocalPlayer:FindFirstChild("PlayerGui")
     local vg = pg and pg:FindFirstChild("VehicleGui")
     local tg = vg and vg:FindFirstChild("VehicleTouchGui")
-    if not tg then return end
 
+    if VortexGui then ensureCarArrows() end
+    if CarArrowFrame then
+        CarArrowFrame.Visible = (Config.carHudEnabled and seat ~= nil)
+    end
+
+    if Config.carHudEnabled and car and seat then
+        local steer = (steerRightHeld and 1 or 0) - (steerLeftHeld and 1 or 0)
+        if seat:IsA("VehicleSeat") then
+            pcall(function() seat.SteerFloat = steer end)
+        end
+        local steering = car:FindFirstChild("Steering")
+        local rack = steering and steering:FindFirstChild("Rack")
+        if rack and rack:IsA("PrismaticConstraint") then
+            local len = tonumber(steering:GetAttribute("steeringRackLength")) or 1
+            pcall(function() rack.TargetPosition = steer * len end)
+        end
+    else
+        steerLeftHeld, steerRightHeld = false, false
+    end
+
+    if not tg then return end
     local sc = tg:FindFirstChildOfClass("UIScale")
     local ctrls = tg:FindFirstChild("Controls")
     local wheel = tg:FindFirstChild("Wheel")
@@ -1047,20 +1137,16 @@ local function stepCarHud()
             carHudOrig = {
                 scale = sc and sc.Scale or 1,
                 cPos  = ctrls and ctrls.Position or nil,
-                wPos  = wheel and wheel.Position or nil,
+                wVis  = wheel and wheel.Visible,
             }
         end
-        if sc then pcall(function() sc.Scale = 1.22 end) end
-        if ctrls then
-            pcall(function() ctrls.Position = UDim2.new(1, -18, 1, -18) end)
-        end
-        if wheel then
-            pcall(function() wheel.Position = UDim2.new(0, 18, 1, -18) end)
-        end
+        if sc then pcall(function() sc.Scale = 1.15 end) end
+        if ctrls then pcall(function() ctrls.Position = UDim2.new(1, -18, 1, -18) end) end
+        if wheel then pcall(function() wheel.Visible = false end) end
     elseif carHudOrig then
         if sc and carHudOrig.scale then pcall(function() sc.Scale = carHudOrig.scale end) end
         if ctrls and carHudOrig.cPos then pcall(function() ctrls.Position = carHudOrig.cPos end) end
-        if wheel and carHudOrig.wPos then pcall(function() wheel.Position = carHudOrig.wPos end) end
+        if wheel and carHudOrig.wVis ~= nil then pcall(function() wheel.Visible = carHudOrig.wVis end) end
         carHudOrig = nil
     end
 end
@@ -1103,14 +1189,12 @@ track(RunService.Heartbeat:Connect(function(dt)
 
     stepAntiRagdoll(char)
     stepMobility(char, hrp, seat, dt)
-    stepCarHud()
+    stepCarHud(car, seat)
 
     if Config.carBoostEnabled and car and seat then
         applyCarBoost(car, seat, char)
     else
         for m in pairs(CarOrigMotors) do restoreCarMotors(m) end
-    for w in pairs(CarOrigWheels) do restoreCarWheels(w) end
-    Config.carHudEnabled = false; pcall(stepCarHud)
         for w in pairs(CarOrigWheels) do restoreCarWheels(w) end
     end
 
@@ -1289,6 +1373,7 @@ Gui.ResetOnSpawn = false
 Gui.IgnoreGuiInset = true
 Gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 Gui.DisplayOrder = 999
+VortexGui = Gui
 local uiParented = false
 if gethui then
     uiParented = pcall(function() Gui.Parent = gethui() end)
