@@ -193,12 +193,15 @@ local function stepBikeMods(dt)
     if Config.bikeBoost then
         if not origBike[bike] then
             origBike[bike] = {
-                maxKph = bike:GetAttribute("TopSpeedKphMax"),
-                baR    = seat:GetAttribute("BA_R"),
+                maxKph   = bike:GetAttribute("TopSpeedKphMax"),
+                stockKph = bike:GetAttribute("TopSpeedKphStock"),
+                baR      = seat:GetAttribute("BA_R"),
             }
         end
         pcall(function()
             bike:SetAttribute("TopSpeedKphMax", Config.bikeSpeed)
+            bike:SetAttribute("TopSpeedKphStock", Config.bikeSpeed)
+            seat:SetAttribute("BA_R", Config.bikeSpeed)
         end)
         local thr = 0
         if seat:IsA("VehicleSeat") then thr = math.max(thr, seat.ThrottleFloat or 0) end
@@ -210,9 +213,9 @@ local function stepBikeMods(dt)
                 fwd = fwd.Unit
                 local curVel = seat.AssemblyLinearVelocity
                 local flatSpd = Vector3.new(curVel.X, 0, curVel.Z).Magnitude
-                local targetSpd = Config.bikeSpeed
+                local targetSpd = Config.bikeSpeed * 1.15
                 if flatSpd < targetSpd then
-                    local nextSpd = math.min(flatSpd + (350 * math.min(dt or 0.016, 0.05)), targetSpd)
+                    local nextSpd = math.min(flatSpd + (420 * math.min(dt or 0.016, 0.05)), targetSpd)
                     seat.AssemblyLinearVelocity = Vector3.new(fwd.X * nextSpd, curVel.Y, fwd.Z * nextSpd)
                 end
             end
@@ -220,8 +223,9 @@ local function stepBikeMods(dt)
     elseif origBike[bike] then
         local o = origBike[bike]
         pcall(function()
-            if o.maxKph then bike:SetAttribute("TopSpeedKphMax", o.maxKph) end
-            if o.baR    then seat:SetAttribute("BA_R", o.baR) end
+            if o.maxKph   then bike:SetAttribute("TopSpeedKphMax", o.maxKph) end
+            if o.stockKph then bike:SetAttribute("TopSpeedKphStock", o.stockKph) end
+            if o.baR      then seat:SetAttribute("BA_R", o.baR) end
         end)
         origBike[bike] = nil
     end
@@ -276,6 +280,9 @@ local function stepBikeMods(dt)
 end
 
 track(RunService.Heartbeat:Connect(stepBikeMods))
+track(RunService.Stepped:Connect(function(_, dt)
+    if Config.bikeBoost then stepBikeMods(dt) end
+end))
 
 -- ============================================================
 -- [2] GUI
@@ -526,7 +533,7 @@ end
 
 section("MotoGP Tuning (Seguro)")
 toggleRow("Top Speed Boost", "bikeBoost")
-sliderRow("Velocidad Máx (KPH)", "bikeSpeed", 250, 500, 10)
+sliderRow("Velocidad Máx (KPH)", "bikeSpeed", 250, 800, 10)
 toggleRow("Agarre GP (Grip)", "gpGrip")
 toggleRow("Anti-DeathWobble", "antiWobble")
 toggleRow("Sin pinchazos (No Blowout)", "noBlowout")
