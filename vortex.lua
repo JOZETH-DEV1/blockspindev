@@ -53,8 +53,8 @@ local Config = {
     aimWallCheck = true, aimSafeZoneCheck = true, aimPrediction = 0, aimBulletSpeed = 300,
     hitboxEnabled = false, hitboxScale = 2.5, hitboxVisibleOnly = true,
     voidEnabled = false, voidDepth = 6.5,
-    carBoostEnabled = false, carBoostSpeed = 120, carHudEnabled = false,
-    carHudSize = 68, carHudX = 20, carHudY = 94, carHudSteer = 2.0,
+    carBoostEnabled = false, carBoostSpeed = 120, noCarDamage = false,
+    carHudEnabled = false, carHudEditMode = false, carHudSize = 68, carHudScale = 1.15, carHudSteer = 2.0,
     antiRagdoll = false,
     speedEnabled = false, walkSpeed = 28, slideMode = true,
     jumpEnabled = false, jumpPower = 38,
@@ -1056,14 +1056,47 @@ end
 
 local carHudOrig = nil
 local steerLeftHeld, steerRightHeld = false, false
-local CarArrowFrame, LeftArrowBtn, RightArrowBtn = nil, nil, nil
+local CarArrowFrame, LeftArrowBtn, RightArrowBtn, ArrowDragLabel = nil, nil, nil, nil
+local arrowDrag, ctrlDrag = nil, nil
+local customArrowPos = nil
+
+local function attachSimpleDrag(frame, onMoved)
+    local dd
+    pcall(function()
+        dd = Instance.new("UIDragDetector")
+        dd.Parent = frame
+    end)
+    if dd then return dd end
+    -- Fallback touch drag
+    local dragging, startInput, startPos = false, nil, nil
+    local c1 = frame.InputBegan:Connect(function(i)
+        if Config.carHudEditMode and (i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1) then
+            dragging = true; startInput = i.Position; startPos = frame.Position
+        end
+    end)
+    local c2 = UserInputService.InputChanged:Connect(function(i)
+        if dragging and Config.carHudEditMode and (i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseMovement) then
+            local d = i.Position - startInput
+            frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+            if onMoved then onMoved(frame.Position) end
+        end
+    end)
+    local c3 = UserInputService.InputEnded:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = false
+        end
+    end)
+    return { Destroy = function() c1:Disconnect(); c2:Disconnect(); c3:Disconnect() end }
+end
 
 local function layoutCarArrows()
     if not (CarArrowFrame and LeftArrowBtn and RightArrowBtn) then return end
     local sz = Config.carHudSize
     local gap = 14
     CarArrowFrame.Size = UDim2.fromOffset(sz * 2 + gap, sz)
-    CarArrowFrame.Position = UDim2.new(0, Config.carHudX, 1, -Config.carHudY)
+    if not customArrowPos and not Config.carHudEditMode then
+        CarArrowFrame.Position = UDim2.new(0, 20, 1, -94)
+    end
     LeftArrowBtn.Size = UDim2.fromOffset(sz, sz)
     LeftArrowBtn.Position = UDim2.fromOffset(0, 0)
     RightArrowBtn.Size = UDim2.fromOffset(sz, sz)
@@ -1074,9 +1107,23 @@ local function ensureCarArrows()
     if CarArrowFrame or not VortexGui then return end
     CarArrowFrame = Instance.new("Frame")
     CarArrowFrame.Name = "VortexCarArrows"
+    CarArrowFrame.Position = UDim2.new(0, 20, 1, -94)
+    CarArrowFrame.BackgroundColor3 = Color3.fromRGB(124, 92, 255)
     CarArrowFrame.BackgroundTransparency = 1
     CarArrowFrame.Visible = false
     CarArrowFrame.Parent = VortexGui
+
+    ArrowDragLabel = Instance.new("TextLabel")
+    ArrowDragLabel.Size = UDim2.new(1, 0, 0, 14)
+    ArrowDragLabel.Position = UDim2.new(0, 0, 0, -16)
+    ArrowDragLabel.BackgroundColor3 = Color3.fromRGB(124, 92, 255)
+    ArrowDragLabel.Text = "Arrastra ◀ ▶"
+    ArrowDragLabel.Font = Enum.Font.GothamBold
+    ArrowDragLabel.TextSize = 10
+    ArrowDragLabel.TextColor3 = Color3.new(1, 1, 1)
+    ArrowDragLabel.Visible = false
+    ArrowDragLabel.Parent = CarArrowFrame
+    local ac = Instance.new("UICorner"); ac.CornerRadius = UDim.new(0, 4); ac.Parent = ArrowDragLabel
 
     local function makeArrow(txt, onHold)
         local b = Instance.new("TextButton")
@@ -1093,6 +1140,7 @@ local function ensureCarArrows()
         local s = Instance.new("UIStroke"); s.Color = Color3.fromRGB(124, 92, 255); s.Thickness = 1.5; s.Parent = b
 
         b.InputBegan:Connect(function(i)
+            if Config.carHudEditMode then return end
             if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
                 onHold(true)
                 b.BackgroundColor3 = Color3.fromRGB(124, 92, 255)
@@ -1120,10 +1168,20 @@ local function stepCarHud(car, seat)
     if VortexGui then ensureCarArrows() end
     if CarArrowFrame then
         layoutCarArrows()
-        CarArrowFrame.Visible = (Config.carHudEnabled and seat ~= nil)
+        CarArrowFrame.Visible = (Config.carHudEnabled and seat ~= nil) or (Config.carHudEnabled and Config.carHudEditMode)
+        if ArrowDragLabel then ArrowDragLabel.Visible = Config.carHudEditMode end
+        CarArrowFrame.BackgroundTransparency = Config.carHudEditMode and 0.75 or 1
+
+        if Config.carHudEditMode and not arrowDrag then
+            arrowDrag = attachSimpleDrag(CarArrowFrame, function(p) customArrowPos = p end)
+        elseif not Config.carHudEditMode and arrowDrag then
+            customArrowPos = CarArrowFrame.Position
+            pcall(function() arrowDrag:Destroy() end)
+            arrowDrag = nil
+        end
     end
 
-    if not (Config.carHudEnabled and car and seat) then
+    if not (Config.carHudEnabled and car and seat) or Config.carHudEditMode then
         steerLeftHeld, steerRightHeld = false, false
     end
 
@@ -1140,10 +1198,18 @@ local function stepCarHud(car, seat)
                 wVis  = wheel and wheel.Visible,
             }
         end
-        if sc then pcall(function() sc.Scale = 1.15 end) end
-        if ctrls then pcall(function() ctrls.Position = UDim2.new(1, -18, 1, -18) end) end
+        if sc then pcall(function() sc.Scale = Config.carHudScale end) end
         if wheel then pcall(function() wheel.Visible = false end) end
+        if ctrls then
+            if Config.carHudEditMode and not ctrlDrag then
+                ctrlDrag = attachSimpleDrag(ctrls)
+            elseif not Config.carHudEditMode and ctrlDrag then
+                pcall(function() ctrlDrag:Destroy() end)
+                ctrlDrag = nil
+            end
+        end
     elseif carHudOrig then
+        if ctrlDrag then pcall(function() ctrlDrag:Destroy() end) ctrlDrag = nil end
         if sc and carHudOrig.scale then pcall(function() sc.Scale = carHudOrig.scale end) end
         if ctrls and carHudOrig.cPos then pcall(function() ctrls.Position = carHudOrig.cPos end) end
         if wheel and carHudOrig.wVis ~= nil then pcall(function() wheel.Visible = carHudOrig.wVis end) end
@@ -1215,6 +1281,16 @@ track(RunService.Heartbeat:Connect(function(dt)
     stepAntiRagdoll(char)
     stepMobility(char, hrp, seat, dt)
     stepCarHud(car, seat)
+
+    if Config.noCarDamage and car then
+        pcall(function()
+            local hp = tonumber(car:GetAttribute("Health"))
+            if hp and hp < 2000 then car:SetAttribute("Health", 2000) end
+            for _, p in ipairs(car:GetDescendants()) do
+                if p:IsA("BasePart") then p.CanTouch = false end
+            end
+        end)
+    end
 
     if Config.carBoostEnabled and car and seat then
         applyCarBoost(car, seat, char)
@@ -1795,10 +1871,11 @@ Tabs.misc = function()
     section("Vehículo")
     toggleRow("Boost de velocidad", "carBoostEnabled")
     sliderRow("Velocidad Boost", "carBoostSpeed", 60, 250, 10)
-    toggleRow("HUD Vehículo mejorado", "carHudEnabled")
+    toggleRow("No Car Damage (Anti-choque)", "noCarDamage")
+    toggleRow("HUD Vehículo (Flechas ◀ ▶)", "carHudEnabled")
+    toggleRow("Mover HUD (Arrastrar)", "carHudEditMode")
     sliderRow("Tamaño Flechas", "carHudSize", 48, 96, 4)
-    sliderRow("Posición X Flechas", "carHudX", 8, 200, 4)
-    sliderRow("Altura Y Flechas", "carHudY", 50, 220, 4)
+    sliderRow("Escala Gas/Freno", "carHudScale", 0.8, 1.6, 0.05)
     sliderRow("Fuerza de giro", "carHudSteer", 1.0, 4.0, 0.2)
     section("Underground")
     toggleRow("Bajo el mapa", "voidEnabled", function(v)
