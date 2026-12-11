@@ -21,6 +21,7 @@ local UserInputService  = game:GetService("UserInputService")
 local Workspace         = game:GetService("Workspace")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService      = game:GetService("TweenService")
+local HttpService       = game:GetService("HttpService")
 local LocalPlayer       = Players.LocalPlayer
 if not LocalPlayer then
     Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
@@ -60,6 +61,57 @@ local Config = {
     jumpEnabled = false, jumpPower = 38,
     autoMinigame = false,
 }
+
+local CFG_FILE = "vortex_blockspin_cfg.json"
+local customArrowPos = nil
+
+local function saveConfig()
+    if not writefile then return end
+    local data = { cfg = {}, wl = {} }
+    for k, v in pairs(Config) do
+        if k ~= "voidEnabled" and k ~= "carHudEditMode" then
+            local tv = type(v)
+            if tv == "boolean" or tv == "number" or tv == "string" then
+                data.cfg[k] = v
+            end
+        end
+    end
+    if customArrowPos then
+        data.arrowPos = { customArrowPos.X.Scale, customArrowPos.X.Offset, customArrowPos.Y.Scale, customArrowPos.Y.Offset }
+    end
+    for uid, on in pairs(Whitelist) do
+        if on then table.insert(data.wl, uid) end
+    end
+    pcall(function()
+        writefile(CFG_FILE, HttpService:JSONEncode(data))
+    end)
+end
+
+local function loadConfig()
+    if not (isfile and readfile) then return end
+    local okExists, exists = pcall(isfile, CFG_FILE)
+    if not (okExists and exists) then return end
+    local okRead, raw = pcall(readfile, CFG_FILE)
+    if not (okRead and type(raw) == "string" and raw ~= "") then return end
+    local okDec, data = pcall(function() return HttpService:JSONDecode(raw) end)
+    if not (okDec and type(data) == "table") then return end
+    if type(data.cfg) == "table" then
+        for k, v in pairs(data.cfg) do
+            if Config[k] ~= nil and k ~= "voidEnabled" and k ~= "carHudEditMode" and type(v) == type(Config[k]) then
+                Config[k] = v
+            end
+        end
+    end
+    if type(data.arrowPos) == "table" and #data.arrowPos == 4 then
+        customArrowPos = UDim2.new(data.arrowPos[1], data.arrowPos[2], data.arrowPos[3], data.arrowPos[4])
+    end
+    if type(data.wl) == "table" then
+        for _, uid in ipairs(data.wl) do
+            if type(uid) == "number" then Whitelist[uid] = true end
+        end
+    end
+end
+pcall(loadConfig)
 local function track(c) table.insert(Connections, c); return c end
 local function cam() return Workspace.CurrentCamera end
 
@@ -1058,7 +1110,6 @@ local carHudOrig = nil
 local steerLeftHeld, steerRightHeld = false, false
 local CarArrowFrame, LeftArrowBtn, RightArrowBtn, ArrowDragLabel = nil, nil, nil, nil
 local arrowDrag, ctrlDrag = nil, nil
-local customArrowPos = nil
 
 local function attachSimpleDrag(frame, onMoved)
     local dd
@@ -1107,7 +1158,7 @@ local function ensureCarArrows()
     if CarArrowFrame or not VortexGui then return end
     CarArrowFrame = Instance.new("Frame")
     CarArrowFrame.Name = "VortexCarArrows"
-    CarArrowFrame.Position = UDim2.new(0, 20, 1, -94)
+    CarArrowFrame.Position = customArrowPos or UDim2.new(0, 20, 1, -94)
     CarArrowFrame.BackgroundColor3 = Color3.fromRGB(124, 92, 255)
     CarArrowFrame.BackgroundTransparency = 1
     CarArrowFrame.Visible = false
@@ -1178,6 +1229,7 @@ local function stepCarHud(car, seat)
             customArrowPos = CarArrowFrame.Position
             pcall(function() arrowDrag:Destroy() end)
             arrowDrag = nil
+            saveConfig()
         end
     end
 
@@ -1696,6 +1748,7 @@ local function toggleRow(label, key, cb)
         pill.BackgroundColor3 = Config[key] and C_ACCENT or Color3.fromRGB(60,65,75)
         knob.Position = Config[key] and UDim2.new(1, -11, 0.5, -4.5) or UDim2.new(0, 2, 0.5, -4.5)
         if cb then pcall(cb, Config[key]) end
+        saveConfig()
     end)
 end
 
@@ -1775,7 +1828,7 @@ local function sliderRow(label, key, min, max, step, cb)
     end))
     track(UserInputService.InputEnded:Connect(function(i)
         if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-            drag = false
+            if drag then drag = false; saveConfig() end
         end
     end))
 end
@@ -1829,6 +1882,7 @@ Tabs.aim = function()
     partBtn = buttonRow("Target: " .. Config.aimPart, function()
         Config.aimPart = (Config.aimPart == "Head") and "UpperTorso" or "Head"
         partBtn.Text = "Target: " .. Config.aimPart
+        saveConfig()
     end)
     toggleRow("Show FOV circle", "aimShowFOV")
     toggleRow("Wall check", "aimWallCheck")
@@ -1861,6 +1915,7 @@ Tabs.aim = function()
             b = buttonRow(plr.Name, function()
                 Whitelist[uid] = not Whitelist[uid] or nil
                 syncLbl()
+                saveConfig()
             end)
             syncLbl()
         end
@@ -1903,6 +1958,20 @@ Tabs.misc = function()
         for plr in pairs(Tracked) do debugDumpPlayer(plr); break end
     end)
     section("Sistema")
+    local saveBtn
+    saveBtn = buttonRow("Guardar config ahora", function()
+        saveConfig()
+        saveBtn.Text = "Config guardada!"
+        task.delay(1.2, function()
+            if saveBtn and saveBtn.Parent then saveBtn.Text = "Guardar config ahora" end
+        end)
+    end)
+    buttonRow("Resetear config", function()
+        if delfile and isfile and pcall(isfile, CFG_FILE) then pcall(delfile, CFG_FILE) end
+        customArrowPos = nil
+        Whitelist = {}
+        showTab("misc")
+    end)
     buttonRow("Unload script", function()
         if getgenv().Vortex and getgenv().Vortex.Unload then
             getgenv().Vortex.Unload()
