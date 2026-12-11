@@ -54,7 +54,7 @@ local Config = {
     aimWallCheck = true, aimSafeZoneCheck = true, aimPrediction = 0, aimBulletSpeed = 300,
     hitboxEnabled = false, hitboxScale = 2.5, hitboxVisibleOnly = true,
     voidEnabled = false, voidDepth = 6.5,
-    carBoostEnabled = false, carBoostSpeed = 110,
+    carBoostEnabled = false, carBoostSpeed = 110, antiCrash = false,
     carHudEnabled = false, carHudEditMode = false, carHudSize = 68, carHudScale = 1.15, carHudSteer = 2.0,
     antiRagdoll = false,
     speedEnabled = false, walkSpeed = 28, slideMode = true,
@@ -1326,6 +1326,42 @@ local function stepMobility(char, hrp, seat, dt)
     end
 end
 
+local function stepAntiCrash(car, seat)
+    if not (Config.antiCrash and car and seat) then return end
+    local vel = seat.AssemblyLinearVelocity
+    local flatVel = Vector3.new(vel.X, 0, vel.Z)
+    local spd = flatVel.Magnitude
+    if spd < 18 then return end
+
+    local dirUnit = flatVel.Unit
+    if dirUnit:Dot(seat.CFrame.LookVector) < 0.25 then return end
+
+    local lookAhead = math.clamp(spd * 0.22, 6, 22)
+    local origin = seat.Position + Vector3.new(0, 1.4, 0)
+    local rightVec = seat.CFrame.RightVector * 2.2
+
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = { car, LocalPlayer.Character }
+    params.RespectCanCollide = true
+
+    for _, offset in ipairs({ Vector3.zero, rightVec, -rightVec }) do
+        local res = Workspace:Raycast(origin + offset, dirUnit * lookAhead, params)
+        if res and res.Instance and res.Normal.Y <= 0.65 then
+            local hitModel = res.Instance:FindFirstAncestorOfClass("Model")
+            local isPlr = hitModel and Players:GetPlayerFromCharacter(hitModel) ~= nil
+            if not isPlr then
+                seat.AssemblyLinearVelocity  = Vector3.new(0, vel.Y, 0)
+                seat.AssemblyAngularVelocity = Vector3.zero
+                if seat:IsA("VehicleSeat") then
+                    pcall(function() seat.ThrottleFloat = 0 end)
+                end
+                return
+            end
+        end
+    end
+end
+
 track(RunService.Heartbeat:Connect(function(dt)
     local char = LocalPlayer.Character
     local hrp  = char and char:FindFirstChild("HumanoidRootPart")
@@ -1334,6 +1370,7 @@ track(RunService.Heartbeat:Connect(function(dt)
     stepAntiRagdoll(char)
     stepMobility(char, hrp, seat, dt)
     stepCarHud(car, seat)
+    stepAntiCrash(car, seat)
 
     if Config.carBoostEnabled and car and seat then
         applyCarBoost(car, seat, char)
@@ -1917,6 +1954,7 @@ Tabs.misc = function()
     section("Vehículo")
     toggleRow("Boost de velocidad", "carBoostEnabled")
     sliderRow("Velocidad Boost", "carBoostSpeed", 60, 115, 5)
+    toggleRow("Freno Anti-Choque", "antiCrash")
     toggleRow("HUD Vehículo (Flechas ◀ ▶)", "carHudEnabled")
     toggleRow("Mover HUD (Arrastrar)", "carHudEditMode")
     sliderRow("Tamaño Flechas", "carHudSize", 48, 96, 4)
