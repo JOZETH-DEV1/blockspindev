@@ -12,6 +12,7 @@ end
 local Players           = game:GetService("Players")
 local RunService        = game:GetService("RunService")
 local UserInputService  = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local HttpService       = game:GetService("HttpService")
 local LocalPlayer       = Players.LocalPlayer
 if not LocalPlayer then
@@ -30,6 +31,7 @@ local Config = {
     noBlowout   = true,
     infFuel     = true,
     paintTheme  = "Original",
+    wrapTheme   = "Original",
     underglow   = false,
     glowPreset  = "Cyan/Morado",
 }
@@ -73,6 +75,49 @@ local THEME_COLORS = {
     ["Stealth Black"] = { body = Color3.fromRGB(15, 15, 18),   accent = Color3.fromRGB(60, 65, 75),    mat = Enum.Material.Metal },
 }
 
+local WRAP_THEMES = { "Original", "TrickOrTreat", "NightFlight", "StickerBomb" }
+local appliedWrap = {}
+local origWraps = {}
+
+local function restoreWrap(bike)
+    local saved = origWraps[bike]
+    if not saved then return end
+    for mp, oldSA in pairs(saved) do
+        if mp and mp.Parent then
+            for _, ch in ipairs(mp:GetChildren()) do
+                if ch:IsA("SurfaceAppearance") and ch.Name == "VortexWrap" then ch:Destroy() end
+            end
+            if oldSA and oldSA.Parent == mp then oldSA.Parent = mp end
+        end
+    end
+    origWraps[bike] = nil
+    appliedWrap[bike] = nil
+end
+
+local function applyWrap(bike)
+    if Config.wrapTheme == "Original" then
+        restoreWrap(bike)
+        return
+    end
+    if appliedWrap[bike] == Config.wrapTheme then return end
+    local assetBike = ReplicatedStorage:FindFirstChild("Asset") and ReplicatedStorage.Asset:FindFirstChild("Bike")
+    local template = assetBike and assetBike:FindFirstChild(Config.wrapTheme)
+    if not (template and template:IsA("SurfaceAppearance")) then return end
+
+    restoreWrap(bike)
+    origWraps[bike] = {}
+    for _, d in ipairs(bike:GetDescendants()) do
+        if d:IsA("MeshPart") and d.Transparency < 0.9 and not d.Name:lower():find("tire") and not d.Name:lower():find("seat") then
+            local existing = d:FindFirstChildOfClass("SurfaceAppearance")
+            origWraps[bike][d] = existing or false
+            if existing then existing.Parent = nil end
+            local sa = template:Clone()
+            sa.Name = "VortexWrap"
+            sa.Parent = d
+        end
+    end
+    appliedWrap[bike] = Config.wrapTheme
+end
 local GLOW_PRESETS = { "Cyan/Morado", "Rojo/Dorado", "Verde GP", "Blanco Puro" }
 local GLOW_COLORS = {
     ["Cyan/Morado"] = { Color3.fromRGB(0, 235, 255), Color3.fromRGB(140, 60, 255), Color3.fromRGB(0, 235, 255) },
@@ -211,6 +256,7 @@ local function stepBikeMods()
     end
 
     applyPaint(bike)
+    applyWrap(bike)
 end
 
 track(RunService.Heartbeat:Connect(stepBikeMods))
@@ -482,6 +528,15 @@ paintBtn = buttonRow("Pintura: " .. Config.paintTheme, function()
 end)
 
 toggleRow("Underglow Neon", "underglow")
+local wIdx = 1
+for i, v in ipairs(WRAP_THEMES) do if v == Config.wrapTheme then wIdx = i end end
+local wrapBtn
+wrapBtn = buttonRow("Textura Wrap: " .. Config.wrapTheme, function()
+    wIdx = (wIdx % #WRAP_THEMES) + 1
+    Config.wrapTheme = WRAP_THEMES[wIdx]
+    wrapBtn.Text = "Textura Wrap: " .. Config.wrapTheme
+    saveConfig()
+end)
 local gIdx = 1
 for i, v in ipairs(GLOW_PRESETS) do if v == Config.glowPreset then gIdx = i end end
 local glowBtn
@@ -503,8 +558,10 @@ local function unload()
     Config.bikeBoost = false
     Config.underglow = false
     Config.paintTheme = "Original"
+    Config.wrapTheme = "Original"
     pcall(stepBikeMods)
     for b in pairs(origPaint) do restorePaint(b) end
+    for b in pairs(origWraps) do restoreWrap(b) end
     for _, c in ipairs(Connections) do pcall(function() c:Disconnect() end) end
     Connections = {}
     pcall(function() Gui:Destroy() end)
