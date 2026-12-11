@@ -200,16 +200,19 @@ local function stepBikeMods(dt)
         pcall(function()
             bike:SetAttribute("TopSpeedKphMax", Config.bikeSpeed)
         end)
-        local thr = seat:IsA("VehicleSeat") and seat.ThrottleFloat or 0
+        local thr = 0
+        if seat:IsA("VehicleSeat") then thr = math.max(thr, seat.ThrottleFloat or 0) end
+        local baT = tonumber(seat:GetAttribute("BA_T")) or 0
+        if baT > 0 then thr = math.max(thr, baT) end
         if thr > 0.05 then
             local fwd = Vector3.new(seat.CFrame.LookVector.X, 0, seat.CFrame.LookVector.Z)
             if fwd.Magnitude > 0.01 then
                 fwd = fwd.Unit
                 local curVel = seat.AssemblyLinearVelocity
                 local flatSpd = Vector3.new(curVel.X, 0, curVel.Z).Magnitude
-                local targetSpd = Config.bikeSpeed * 0.85
+                local targetSpd = Config.bikeSpeed
                 if flatSpd < targetSpd then
-                    local nextSpd = math.min(flatSpd + (140 * math.min(dt or 0.016, 0.05)), targetSpd)
+                    local nextSpd = math.min(flatSpd + (350 * math.min(dt or 0.016, 0.05)), targetSpd)
                     seat.AssemblyLinearVelocity = Vector3.new(fwd.X * nextSpd, curVel.Y, fwd.Z * nextSpd)
                 end
             end
