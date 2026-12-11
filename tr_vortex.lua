@@ -27,13 +27,13 @@ local function track(c) table.insert(Connections, c); return c end
 
 local Config = {
     autoRace     = false,
-    selectedRace = "Mountain Race",
+    selectedRace = "GP Track",
     autoDelivery = false,
-    travelSpeed  = 140,
-    instantTP    = false,
-    cpDelay      = 0.12,
+    travelSpeed  = 110,
+    countdownWait = 7.0,
+    cpDelay      = 0.8,
     bikeBoost    = false,
-    bikeSpeed    = 400,
+    bikeSpeed    = 320,
     antiWobble   = true,
     noBlowout    = true,
     infFuel      = true,
@@ -179,26 +179,14 @@ local function moveTo(targetPos, lookAtPos)
         local cur = bike:GetPivot()
         if lookAtPos then
             local flat = Vector3.new(lookAtPos.X - dest.X, 0, lookAtPos.Z - dest.Z)
-            rotCF = flat.Magnitude > 0.5 and (CFrame.lookAt(Vector3.zero, flat) ) or (cur - cur.Position)
+            rotCF = flat.Magnitude > 0.5 and CFrame.lookAt(Vector3.zero, flat) or (cur - cur.Position)
         else
             rotCF = cur - cur.Position
         end
     end
 
-    if Config.instantTP then
-        if bike and seat then
-            bike:PivotTo(CFrame.new(dest) * rotCF)
-            seat.AssemblyLinearVelocity  = Vector3.zero
-            seat.AssemblyAngularVelocity = Vector3.zero
-        else
-            hrp.CFrame = CFrame.new(dest)
-            hrp.AssemblyLinearVelocity = Vector3.zero
-        end
-        return true
-    end
-
-    local speed = math.max(Config.travelSpeed, 30)
-    local dur = math.clamp(dist / speed, 0.1, 18)
+    local speed = math.clamp(Config.travelSpeed, 40, 180)
+    local dur = math.clamp(dist / speed, 0.35, 25)
     if bike and seat then
         local startPos = bike:GetPivot().Position
         local t0 = os.clock()
@@ -311,7 +299,11 @@ local function runAutoRace()
             clickMatchingIn(menuPanel, {"time trial", "timetrial", "solo"})
             task.wait(0.35)
             clickMatchingIn(menuPanel, {"start", "begin", "race", "play", "create"})
-            task.wait(0.6)
+            farmStatus = string.format("Esperando salida (%.0fs)...", Config.countdownWait)
+            local tEnd = os.clock() + Config.countdownWait
+            while Config.autoRace and os.clock() < tEnd do
+                task.wait(0.2)
+            end
         end
         return
     end
@@ -731,9 +723,9 @@ raceBtn = buttonRow(formatRaceBtn(), function()
     saveConfig()
 end)
 
-toggleRow("TP Instantáneo (vs Suave)", "instantTP")
-sliderRow("Velocidad viaje", "travelSpeed", 40, 280, 10)
-sliderRow("Delay Checkpoint (s)", "cpDelay", 0.05, 0.5, 0.05)
+sliderRow("Espera salida (s)", "countdownWait", 5, 10, 0.5)
+sliderRow("Velocidad viaje", "travelSpeed", 40, 180, 10)
+sliderRow("Delay Checkpoint (s)", "cpDelay", 0.3, 2.5, 0.1)
 
 local statusLbl = Instance.new("TextLabel")
 statusLbl.Size = UDim2.new(1, 0, 0, 18)
