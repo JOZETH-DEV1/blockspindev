@@ -193,9 +193,13 @@ end
 
 local function hasLOS(char)
     local head = char and char:FindFirstChild("Head")
+    local torso = char and char:FindFirstChild("UpperTorso")
     local c = cam()
-    if not (head and c) then return false end
-    return raycastClear(c.CFrame.Position, head.Position, buildLOSIgnore(char))
+    if not c then return false end
+    local ig = buildLOSIgnore(char)
+    if head and raycastClear(c.CFrame.Position, head.Position, ig) then return true end
+    if torso and raycastClear(c.CFrame.Position, torso.Position, ig) then return true end
+    return false
 end
 
 local function losToPoint(targetChar, point)
@@ -761,15 +765,20 @@ if hookmetamethod then
                         local newDir = (aimPos - origin).Unit * dir.Magnitude
                         local tv = getCharVehicle(CurrentTarget.Parent)
                         if tv and typeof(params) == "RaycastParams" and params.FilterType == Enum.RaycastFilterType.Exclude then
-                            local np = RaycastParams.new()
-                            np.FilterType = params.FilterType
-                            np.IgnoreWater = params.IgnoreWater
-                            np.RespectCanCollide = params.RespectCanCollide
-                            np.CollisionGroup = params.CollisionGroup
-                            local f = params.FilterDescendantsInstances
-                            table.insert(f, tv)
-                            np.FilterDescendantsInstances = f
-                            return oldNamecall(self, origin, newDir, np)
+                            local okP, np = pcall(function()
+                                local p = RaycastParams.new()
+                                p.FilterType = params.FilterType
+                                p.IgnoreWater = params.IgnoreWater
+                                p.RespectCanCollide = params.RespectCanCollide
+                                p.CollisionGroup = params.CollisionGroup
+                                local f = params.FilterDescendantsInstances
+                                table.insert(f, tv)
+                                p.FilterDescendantsInstances = f
+                                return p
+                            end)
+                            if okP and np then
+                                return oldNamecall(self, origin, newDir, np)
+                            end
                         end
                         return oldNamecall(self, origin, newDir, params)
                     end
