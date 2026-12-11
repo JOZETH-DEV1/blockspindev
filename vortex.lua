@@ -1056,15 +1056,7 @@ end
 
 local carHudOrig = nil
 local steerLeftHeld, steerRightHeld = false, false
-local prevLeftKey, prevRightKey = false, false
 local CarArrowFrame, LeftArrowBtn, RightArrowBtn = nil, nil, nil
-local CarVIM = pcall(function() return game:GetService("VirtualInputManager") end) and game:GetService("VirtualInputManager") or nil
-
-local function sendSteerKey(key, down)
-    if CarVIM then
-        pcall(function() CarVIM:SendKeyEvent(down, key, false, game) end)
-    end
-end
 
 local function layoutCarArrows()
     if not (CarArrowFrame and LeftArrowBtn and RightArrowBtn) then return end
@@ -1131,18 +1123,7 @@ local function stepCarHud(car, seat)
         CarArrowFrame.Visible = (Config.carHudEnabled and seat ~= nil)
     end
 
-    if Config.carHudEnabled and car and seat then
-        if steerLeftHeld ~= prevLeftKey then
-            prevLeftKey = steerLeftHeld
-            sendSteerKey(Enum.KeyCode.A, steerLeftHeld)
-        end
-        if steerRightHeld ~= prevRightKey then
-            prevRightKey = steerRightHeld
-            sendSteerKey(Enum.KeyCode.D, steerRightHeld)
-        end
-    else
-        if prevLeftKey then prevLeftKey = false; sendSteerKey(Enum.KeyCode.A, false) end
-        if prevRightKey then prevRightKey = false; sendSteerKey(Enum.KeyCode.D, false) end
+    if not (Config.carHudEnabled and car and seat) then
         steerLeftHeld, steerRightHeld = false, false
     end
 
@@ -1188,7 +1169,7 @@ track(RunService.Stepped:Connect(function()
     end
     -- Giro directo sobre el eje Y mientras se mueve el vehículo
     local spd = seat.AssemblyLinearVelocity.Magnitude
-    if spd > 2 then
+    if spd > 0.5 then
         local dirSign = (seat.CFrame.LookVector:Dot(seat.AssemblyLinearVelocity) >= 0) and 1 or -1
         local av = seat.AssemblyAngularVelocity
         seat.AssemblyAngularVelocity = Vector3.new(av.X, -steer * Config.carHudSteer * dirSign, av.Z)
