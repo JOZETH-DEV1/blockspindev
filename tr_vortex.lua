@@ -1,8 +1,7 @@
 --[[
-    Vortex TR Legacy (The Ride) — Mobile / Delta
-    - Auto Race Farm (Mountain Race $53k, Around The World $38k, GP Track $28.5k, etc.)
-    - Auto Delivery Farm (OrderBoard_City -> Pads)
-    - Bike Mods (TopSpeed / BA_R, Anti-DeathWobble, No TyreBlowout, Infinite Fuel)
+    Vortex TR Legacy (The Ride) — Bike Modder & Safe Utilities
+    - MotoGP Tuning (TopSpeed / BA_R, GP Grip, Anti-DeathWobble, No Blowout, Inf Fuel)
+    - Visual Bike Modder (Pintura / Temas GP + Underglow Neon nativo)
     - Auto-Save / Auto-Load Config
 ]]
 
@@ -13,8 +12,6 @@ end
 local Players           = game:GetService("Players")
 local RunService        = game:GetService("RunService")
 local UserInputService  = game:GetService("UserInputService")
-local Workspace         = game:GetService("Workspace")
-local TweenService      = game:GetService("TweenService")
 local HttpService       = game:GetService("HttpService")
 local LocalPlayer       = Players.LocalPlayer
 if not LocalPlayer then
@@ -26,17 +23,15 @@ local Connections = {}
 local function track(c) table.insert(Connections, c); return c end
 
 local Config = {
-    autoRace     = false,
-    selectedRace = "GP Track",
-    autoDelivery = false,
-    travelSpeed  = 320,
-    countdownWait = 7.0,
-    cpDelay      = 0.25,
-    bikeBoost    = false,
-    bikeSpeed    = 320,
-    antiWobble   = true,
-    noBlowout    = true,
-    infFuel      = true,
+    bikeBoost   = false,
+    bikeSpeed   = 380,
+    gpGrip      = false,
+    antiWobble  = true,
+    noBlowout   = true,
+    infFuel     = true,
+    paintTheme  = "Original",
+    underglow   = false,
+    glowPreset  = "Cyan/Morado",
 }
 
 local CFG_FILE = "vortex_trlegacy_cfg.json"
@@ -44,7 +39,7 @@ local function saveConfig()
     if not writefile then return end
     local data = {}
     for k, v in pairs(Config) do
-        if k ~= "autoDelivery" and k ~= "autoRace" and (type(v) == "boolean" or type(v) == "number" or type(v) == "string") then
+        if type(v) == "boolean" or type(v) == "number" or type(v) == "string" then
             data[k] = v
         end
     end
@@ -60,7 +55,7 @@ local function loadConfig()
     local okD, data = pcall(function() return HttpService:JSONDecode(raw) end)
     if not (okD and type(data) == "table") then return end
     for k, v in pairs(data) do
-        if Config[k] ~= nil and k ~= "autoDelivery" and k ~= "autoRace" and type(v) == type(Config[k]) then
+        if Config[k] ~= nil and type(v) == type(Config[k]) then
             Config[k] = v
         end
     end
@@ -68,8 +63,24 @@ end
 pcall(loadConfig)
 
 -- ============================================================
--- [1] BIKE HELPERS & MODS
+-- [1] BIKE MODDER (Tuning + Pintura + Underglow)
 -- ============================================================
+local PAINT_THEMES = { "Original", "MotoGP Red", "Carbon & Gold", "Neon Cyan", "Stealth Black" }
+local THEME_COLORS = {
+    ["MotoGP Red"]    = { body = Color3.fromRGB(220, 25, 35),  accent = Color3.fromRGB(245, 245, 245), mat = Enum.Material.SmoothPlastic },
+    ["Carbon & Gold"] = { body = Color3.fromRGB(28, 30, 35),   accent = Color3.fromRGB(255, 195, 45),  mat = Enum.Material.CarbonFiber },
+    ["Neon Cyan"]     = { body = Color3.fromRGB(18, 22, 30),   accent = Color3.fromRGB(0, 235, 255),   mat = Enum.Material.SmoothPlastic },
+    ["Stealth Black"] = { body = Color3.fromRGB(15, 15, 18),   accent = Color3.fromRGB(60, 65, 75),    mat = Enum.Material.Metal },
+}
+
+local GLOW_PRESETS = { "Cyan/Morado", "Rojo/Dorado", "Verde GP", "Blanco Puro" }
+local GLOW_COLORS = {
+    ["Cyan/Morado"] = { Color3.fromRGB(0, 235, 255), Color3.fromRGB(140, 60, 255), Color3.fromRGB(0, 235, 255) },
+    ["Rojo/Dorado"] = { Color3.fromRGB(255, 30, 45), Color3.fromRGB(255, 195, 40), Color3.fromRGB(255, 30, 45) },
+    ["Verde GP"]    = { Color3.fromRGB(40, 255, 110), Color3.fromRGB(180, 255, 60), Color3.fromRGB(40, 255, 110) },
+    ["Blanco Puro"] = { Color3.fromRGB(255, 255, 255), Color3.fromRGB(220, 235, 255), Color3.fromRGB(255, 255, 255) },
+}
+
 local function getBike()
     local char = LocalPlayer.Character
     local hum  = char and char:FindFirstChildOfClass("Humanoid")
@@ -80,6 +91,56 @@ local function getBike()
 end
 
 local origBike = {}
+local origPaint = {}
+local origGlow = {}
+local appliedPaint = {}
+
+local function restorePaint(bike)
+    local saved = origPaint[bike]
+    if not saved then return end
+    for part, info in pairs(saved) do
+        if part and part.Parent then
+            pcall(function()
+                part.Color = info.col
+                part.Material = info.mat
+            end)
+        end
+    end
+    origPaint[bike] = nil
+    appliedPaint[bike] = nil
+end
+
+local function applyPaint(bike)
+    if Config.paintTheme == "Original" then
+        restorePaint(bike)
+        return
+    end
+    if appliedPaint[bike] == Config.paintTheme then return end
+    local theme = THEME_COLORS[Config.paintTheme]
+    if not theme then return end
+
+    if not origPaint[bike] then
+        origPaint[bike] = {}
+        for _, d in ipairs(bike:GetDescendants()) do
+            if d:IsA("BasePart") and d.Transparency < 0.9 and not d.Name:lower():find("tire") and not d.Name:lower():find("seat") then
+                origPaint[bike][d] = { col = d.Color, mat = d.Material }
+            end
+        end
+    end
+
+    for part in pairs(origPaint[bike]) do
+        if part and part.Parent then
+            local n = part.Name:lower()
+            local isAccent = n:find("rim") or n:find("wheel") or n:find("caliper") or n:find("fork") or n:find("exhaust")
+            pcall(function()
+                part.Color = isAccent and theme.accent or theme.body
+                part.Material = isAccent and Enum.Material.Metal or theme.mat
+            end)
+        end
+    end
+    appliedPaint[bike] = Config.paintTheme
+end
+
 local function stepBikeMods()
     local bike, seat = getBike()
     if not (bike and seat) then return end
@@ -104,362 +165,58 @@ local function stepBikeMods()
         origBike[bike] = nil
     end
 
+    if Config.gpGrip then
+        pcall(function()
+            for _, d in ipairs(bike:GetDescendants()) do
+                if d:IsA("BasePart") and (d.Name:lower():find("wheel") or d.Name:lower():find("tire")) then
+                    d.CustomPhysicalProperties = PhysicalProperties.new(1.2, 2.0, 0, 1, 1)
+                end
+            end
+        end)
+    end
+
     if Config.antiWobble then pcall(function() bike:SetAttribute("DeathWobble", false) end) end
     if Config.noBlowout  then pcall(function() bike:SetAttribute("TyreBlowout", false) end) end
     if Config.infFuel    then pcall(function() bike:SetAttribute("FuelLevel", 1) end) end
+
+    if Config.underglow then
+        if not origGlow[bike] then
+            origGlow[bike] = {
+                en = bike:GetAttribute("UnderglowEnabled"),
+                c1 = bike:GetAttribute("UnderglowColor1"),
+                c2 = bike:GetAttribute("UnderglowColor2"),
+                c3 = bike:GetAttribute("UnderglowColor3"),
+                br = bike:GetAttribute("UnderglowBrightness"),
+            }
+        end
+        local cols = GLOW_COLORS[Config.glowPreset] or GLOW_COLORS["Cyan/Morado"]
+        pcall(function()
+            bike:SetAttribute("UnderglowEnabled", true)
+            bike:SetAttribute("UnderglowMode", "Dual Tone")
+            bike:SetAttribute("UnderglowBrightness", 2)
+            bike:SetAttribute("UnderglowColor1", cols[1])
+            bike:SetAttribute("UnderglowColor2", cols[2])
+            bike:SetAttribute("UnderglowColor3", cols[3])
+        end)
+    elseif origGlow[bike] then
+        local g = origGlow[bike]
+        pcall(function()
+            bike:SetAttribute("UnderglowEnabled", g.en or false)
+            if g.c1 then bike:SetAttribute("UnderglowColor1", g.c1) end
+            if g.c2 then bike:SetAttribute("UnderglowColor2", g.c2) end
+            if g.c3 then bike:SetAttribute("UnderglowColor3", g.c3) end
+            if g.br then bike:SetAttribute("UnderglowBrightness", g.br) end
+        end)
+        origGlow[bike] = nil
+    end
+
+    applyPaint(bike)
 end
 
 track(RunService.Heartbeat:Connect(stepBikeMods))
 
 -- ============================================================
--- [2] MOVEMENT & UI HELPERS
--- ============================================================
-local farmStatus = "Inactivo"
-
-local function firePrompt(prompt)
-    if not prompt or not prompt.Parent then return false end
-    if fireproximityprompt then
-        pcall(fireproximityprompt, prompt)
-        return true
-    end
-    pcall(function()
-        prompt:InputHoldBegin()
-        task.wait((prompt.HoldDuration or 0) + 0.15)
-        prompt:InputHoldEnd()
-    end)
-    return true
-end
-
-local function clickBtn(btn)
-    if not btn then return end
-    if getconnections then
-        for _, sigName in ipairs({"Activated", "MouseButton1Click", "MouseButton1Down"}) do
-            local ok, sig = pcall(function() return btn[sigName] end)
-            if ok and sig then
-                for _, c in ipairs(getconnections(sig)) do pcall(function() c:Fire() end) end
-            end
-        end
-    end
-end
-
-local function clickMatchingIn(root, keywords)
-    if not root then return false end
-    for _, d in ipairs(root:GetDescendants()) do
-        if d:IsA("GuiButton") and d.Visible then
-            local txt = ""
-            if d:IsA("TextButton") then txt = d.Text end
-            for _, lbl in ipairs(d:GetDescendants()) do
-                if lbl:IsA("TextLabel") and lbl.Text ~= "" then txt = txt .. " " .. lbl.Text end
-            end
-            local low = txt:lower()
-            for _, kw in ipairs(keywords) do
-                if low:find(kw, 1, true) then
-                    clickBtn(d)
-                    return true
-                end
-            end
-        end
-    end
-    return false
-end
-
-local function moveTo(targetPos, lookAtPos)
-    local char = LocalPlayer.Character
-    local hrp  = char and char:FindFirstChild("HumanoidRootPart")
-    if not hrp then return false end
-
-    local bike, seat = getBike()
-    local refPos = seat and seat.Position or hrp.Position
-    local dist = (refPos - targetPos).Magnitude
-    if dist <= 8 then return true end
-
-    local dest = targetPos + Vector3.new(0, 3, 0)
-    local rotCF
-    if bike and seat then
-        local cur = bike:GetPivot()
-        if lookAtPos then
-            local flat = Vector3.new(lookAtPos.X - dest.X, 0, lookAtPos.Z - dest.Z)
-            rotCF = flat.Magnitude > 0.5 and CFrame.lookAt(Vector3.zero, flat) or (cur - cur.Position)
-        else
-            rotCF = cur - cur.Position
-        end
-    end
-
-    local speed = math.clamp(Config.travelSpeed, 100, 450)
-    local dur = math.clamp(dist / speed, 0.15, 25)
-    if bike and seat then
-        local startPos = bike:GetPivot().Position
-        local t0 = os.clock()
-        while os.clock() - t0 < dur and bike.Parent and (Config.autoRace or Config.autoDelivery) do
-            local a = math.clamp((os.clock() - t0) / dur, 0, 1)
-            bike:PivotTo(CFrame.new(startPos:Lerp(dest, a)) * rotCF)
-            seat.AssemblyLinearVelocity  = Vector3.zero
-            seat.AssemblyAngularVelocity = Vector3.zero
-            RunService.Heartbeat:Wait()
-        end
-        if bike.Parent then
-            bike:PivotTo(CFrame.new(dest) * rotCF)
-            seat.AssemblyLinearVelocity  = Vector3.zero
-            seat.AssemblyAngularVelocity = Vector3.zero
-        end
-        return true
-    else
-        local tw = TweenService:Create(hrp, TweenInfo.new(dur, Enum.EasingStyle.Linear), { CFrame = CFrame.new(dest) })
-        tw:Play()
-        tw.Completed:Wait()
-        return true
-    end
-end
-
--- ============================================================
--- [3] AUTO RACE FARM (TimeTrial / Circuit)
--- ============================================================
-local function scanRaces()
-    local list = {}
-    for _, obj in ipairs(Workspace:GetDescendants()) do
-        if (obj:IsA("Folder") or obj:IsA("Model")) and obj:GetAttribute("FriendlyName") then
-            local startArea = obj:FindFirstChild("StartingArea")
-            local cps = obj:FindFirstChild("Checkpoints")
-            if startArea and cps then
-                table.insert(list, {
-                    name   = tostring(obj:GetAttribute("FriendlyName")),
-                    reward = tonumber(obj:GetAttribute("reward")) or 0,
-                    laps   = tonumber(obj:GetAttribute("numberOfLaps")) or 1,
-                    folder = obj,
-                    start  = startArea,
-                    cps    = cps,
-                })
-            end
-        end
-    end
-    table.sort(list, function(a, b) return a.reward > b.reward end)
-    return list
-end
-
-local Races = scanRaces()
-
-local function getRaceByName(name)
-    if #Races == 0 then Races = scanRaces() end
-    for _, r in ipairs(Races) do
-        if r.name == name then return r end
-    end
-    return Races[1]
-end
-
-local function getSortedCheckpoints(cpsFolder)
-    local arr = {}
-    for _, ch in ipairs(cpsFolder:GetChildren()) do
-        local n = tonumber(ch.Name:match("%d+")) or 9999
-        local pos = ch:IsA("BasePart") and ch.Position or ch:GetPivot().Position
-        table.insert(arr, { idx = n, inst = ch, pos = pos })
-    end
-    table.sort(arr, function(a, b) return a.idx < b.idx end)
-    return arr
-end
-
-local function getRacingUI()
-    local pg = LocalPlayer:FindFirstChild("PlayerGui")
-    local rui = pg and pg:FindFirstChild("RacingUI")
-    local mf  = rui and rui:FindFirstChild("MainFrame")
-    return rui, mf, mf and mf:FindFirstChild("MenuPanel"), mf and mf:FindFirstChild("RacePanel")
-end
-
-local function touchPart(part)
-    if not firetouchinterest then return end
-    local bike, seat = getBike()
-    local char = LocalPlayer.Character
-    local toucher = seat or (char and char:FindFirstChild("HumanoidRootPart"))
-    if not toucher then return end
-    local targetPart = part:IsA("BasePart") and part or part:FindFirstChildOfClass("BasePart", true)
-    if targetPart then
-        pcall(firetouchinterest, toucher, targetPart, 0)
-        pcall(firetouchinterest, toucher, targetPart, 1)
-    end
-end
-
-local function runAutoRace()
-    local race = getRaceByName(Config.selectedRace)
-    if not race then
-        farmStatus = "No se encontraron carreras"
-        task.wait(2)
-        return
-    end
-
-    local _, _, menuPanel, racePanel = getRacingUI()
-    if not (racePanel and racePanel.Visible) then
-        farmStatus = "Yendo a " .. race.name
-        local sPos = race.start:IsA("BasePart") and race.start.Position or race.start:GetPivot().Position
-        moveTo(sPos)
-        touchPart(race.start)
-        task.wait(0.6)
-
-        _, _, menuPanel, racePanel = getRacingUI()
-        if menuPanel and menuPanel.Visible then
-            farmStatus = "Iniciando Time Trial..."
-            clickMatchingIn(menuPanel, {"time trial", "timetrial", "solo"})
-            task.wait(0.35)
-            clickMatchingIn(menuPanel, {"start", "begin", "race", "play", "create"})
-            farmStatus = string.format("Esperando salida (%.0fs)...", Config.countdownWait)
-            local tEnd = os.clock() + Config.countdownWait
-            while Config.autoRace and os.clock() < tEnd do
-                task.wait(0.2)
-            end
-        end
-        return
-    end
-
-    -- Carrera activa: recorrer checkpoints en orden
-    local cps = getSortedCheckpoints(race.cps)
-    if #cps == 0 then
-        farmStatus = "Sin checkpoints"
-        task.wait(1)
-        return
-    end
-
-    for lap = 1, math.max(race.laps, 1) do
-        if not Config.autoRace then break end
-        for i, cp in ipairs(cps) do
-            if not Config.autoRace then break end
-            _, _, _, racePanel = getRacingUI()
-            if not (racePanel and racePanel.Visible) then return end
-
-            farmStatus = string.format("%s · L%d CP %d/%d", race.name, lap, i, #cps)
-            local nextCp = cps[i + 1] or cps[1]
-            moveTo(cp.pos, nextCp and nextCp.pos or nil)
-            touchPart(cp.inst)
-            task.wait(Config.cpDelay)
-        end
-    end
-    task.wait(0.5)
-end
-
--- ============================================================
--- [4] AUTO DELIVERY FARM
--- ============================================================
-local function isOrderActive()
-    local pg = LocalPlayer:FindFirstChild("PlayerGui")
-    local dui = pg and pg:FindFirstChild("DeliveryUI")
-    if not dui then return false, nil end
-    local hud = dui:FindFirstChild("Hud")
-    local strip = dui:FindFirstChild("HudStrip")
-    local active = (hud and hud.Visible) or (strip and strip.Visible)
-    return active, dui
-end
-
-local function acceptOrder(dui)
-    local ds = Workspace:FindFirstChild("DeliverySystem")
-    local pickups = ds and ds:FindFirstChild("Pickups")
-    local board = pickups and pickups:FindFirstChild("OrderBoard_City")
-    local prompt = board and board:FindFirstChild("DeliveryBoardPrompt")
-    if not (board and prompt) then
-        farmStatus = "OrderBoard no encontrado"
-        task.wait(2)
-        return
-    end
-
-    farmStatus = "Yendo a OrderBoard..."
-    local pos = board:IsA("BasePart") and board.Position or board:GetPivot().Position
-    moveTo(pos)
-    task.wait(0.25)
-    firePrompt(prompt)
-    task.wait(0.6)
-
-    local boardFrame = dui and dui:FindFirstChild("Board")
-    local orders = boardFrame and boardFrame:FindFirstChild("Orders")
-    if boardFrame and boardFrame.Visible and orders then
-        farmStatus = "Aceptando pedido..."
-        for _, d in ipairs(orders:GetDescendants()) do
-            if d:IsA("GuiButton") and d.Visible then
-                clickBtn(d)
-                task.wait(0.3)
-                if isOrderActive() then break end
-            end
-        end
-    end
-end
-
-local function findTargetPad(dui)
-    local ds = Workspace:FindFirstChild("DeliverySystem")
-    local pads = ds and ds:FindFirstChild("Pads")
-    if not pads then return nil, nil end
-
-    local npcs = ds:FindFirstChild("ActiveNPCs")
-    local npcPos = nil
-    if npcs then
-        for _, n in ipairs(npcs:GetChildren()) do
-            local ok, p = pcall(function() return n:GetPivot().Position end)
-            if ok and p then npcPos = p; break end
-        end
-    end
-
-    local hud = dui and dui:FindFirstChild("Hud")
-    local strip = dui and dui:FindFirstChild("HudStrip")
-    local distLbl = (hud and hud.Visible and hud:FindFirstChild("Dist")) or (strip and strip:FindFirstChild("Dist"))
-    local targetDist = distLbl and tonumber((distLbl.Text:gsub("[^%d%.]", ""))) or nil
-
-    local char = LocalPlayer.Character
-    local hrp  = char and char:FindFirstChild("HumanoidRootPart")
-    local bestPrompt, bestPos, bestScore = nil, nil, math.huge
-
-    for _, pad in ipairs(pads:GetChildren()) do
-        local pr = pad:FindFirstChildOfClass("ProximityPrompt", true)
-        if pr and pr.Enabled then
-            local pPos = pad:IsA("BasePart") and pad.Position or pad:GetPivot().Position
-            if npcPos then
-                local d = (pPos - npcPos).Magnitude
-                if d < bestScore then bestPrompt, bestPos, bestScore = pr, pPos, d end
-            elseif targetDist and hrp then
-                local diff = math.abs((pPos - hrp.Position).Magnitude - targetDist)
-                if diff < bestScore then bestPrompt, bestPos, bestScore = pr, pPos, diff end
-            elseif hrp then
-                local d = (pPos - hrp.Position).Magnitude
-                if d < bestScore then bestPrompt, bestPos, bestScore = pr, pPos, d end
-            end
-        end
-    end
-    return bestPrompt, bestPos
-end
-
-task.spawn(function()
-    while true do
-        task.wait(0.35)
-        if Config.autoRace then
-            local ok, err = pcall(runAutoRace)
-            if not ok then
-                farmStatus = "Error Race: " .. tostring(err):sub(1, 24)
-                task.wait(1.5)
-            end
-        elseif Config.autoDelivery then
-            local ok, err = pcall(function()
-                local active, dui = isOrderActive()
-                if not active then
-                    acceptOrder(dui)
-                else
-                    local pr, pos = findTargetPad(dui)
-                    if pr and pos then
-                        farmStatus = "Entregando pedido..."
-                        moveTo(pos)
-                        task.wait(0.25)
-                        firePrompt(pr)
-                        task.wait(0.6)
-                    else
-                        farmStatus = "Buscando Pad activo..."
-                        task.wait(1)
-                    end
-                end
-            end)
-            if not ok then
-                farmStatus = "Error Deliv: " .. tostring(err):sub(1, 24)
-                task.wait(1.5)
-            end
-        else
-            farmStatus = "Inactivo"
-        end
-    end
-end)
-
--- ============================================================
--- [5] GUI
+-- [2] GUI
 -- ============================================================
 local C_BG, C_PANEL, C_ROW = Color3.fromRGB(16,18,22), Color3.fromRGB(24,27,33), Color3.fromRGB(30,34,41)
 local C_ACCENT, C_TEXT, C_SUB = Color3.fromRGB(43, 200, 120), Color3.fromRGB(230,232,238), Color3.fromRGB(150,155,165)
@@ -476,14 +233,14 @@ if not uiP then uiP = pcall(function() Gui.Parent = game:GetService("CoreGui") e
 if not uiP then Gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
 
 local Root = Instance.new("Frame")
-Root.Size = UDim2.fromOffset(275, 360)
+Root.Size = UDim2.fromOffset(275, 340)
 Root.Position = UDim2.new(0, 24, 0, 60)
 Root.BackgroundColor3 = C_BG
 Root.BorderSizePixel = 0
 Root.Active = true
 Root.Parent = Gui
-local rc = Instance.new("UICorner"); rc.CornerRadius = UDim.new(0, 8); rc.Parent = Root
-local rs = Instance.new("UIStroke"); rs.Color = Color3.fromRGB(50,55,65); rs.Parent = Root
+Instance.new("UICorner", Root).CornerRadius = UDim.new(0, 8)
+Instance.new("UIStroke", Root).Color = Color3.fromRGB(50,55,65)
 pcall(function() Instance.new("UIDragDetector").Parent = Root end)
 
 local Header = Instance.new("Frame")
@@ -705,63 +462,34 @@ local function buttonRow(label, cb, color)
     return btn
 end
 
-section("Auto Race Farm (Carreras)")
-toggleRow("Auto Carreras (Time Trial)", "autoRace")
-local raceBtn
-local function formatRaceBtn()
-    local r = getRaceByName(Config.selectedRace)
-    return r and string.format("Pista: %s ($%d)", r.name, r.reward) or ("Pista: " .. Config.selectedRace)
-end
-local raceIdx = 1
-for i, r in ipairs(Races) do if r.name == Config.selectedRace then raceIdx = i end end
-raceBtn = buttonRow(formatRaceBtn(), function()
-    if #Races == 0 then Races = scanRaces() end
-    if #Races == 0 then return end
-    raceIdx = (raceIdx % #Races) + 1
-    Config.selectedRace = Races[raceIdx].name
-    raceBtn.Text = formatRaceBtn()
-    saveConfig()
-end)
-
-sliderRow("Espera salida (s)", "countdownWait", 5, 10, 0.5)
-sliderRow("Velocidad viaje", "travelSpeed", 150, 450, 10)
-sliderRow("Delay Checkpoint (s)", "cpDelay", 0.1, 1.5, 0.05)
-
-local statusLbl = Instance.new("TextLabel")
-statusLbl.Size = UDim2.new(1, 0, 0, 18)
-statusLbl.BackgroundTransparency = 1
-statusLbl.Text = "Estado: Inactivo"
-statusLbl.Font = FONT
-statusLbl.TextSize = 11
-statusLbl.TextColor3 = C_SUB
-statusLbl.TextXAlignment = Enum.TextXAlignment.Left
-statusLbl.Parent = Body
-
-task.spawn(function()
-    while Gui.Parent do
-        statusLbl.Text = "Estado: " .. farmStatus
-        task.wait(0.35)
-    end
-end)
-
-section("Auto Delivery (Opcional)")
-toggleRow("Auto Entregas (Delivery)", "autoDelivery")
-
-section("Moto Mods")
+section("MotoGP Tuning (Seguro)")
 toggleRow("Top Speed Boost", "bikeBoost")
-sliderRow("Velocidad Máx (KPH)", "bikeSpeed", 250, 600, 10)
+sliderRow("Velocidad Máx (KPH)", "bikeSpeed", 250, 500, 10)
+toggleRow("Agarre GP (Grip)", "gpGrip")
 toggleRow("Anti-DeathWobble", "antiWobble")
 toggleRow("Sin pinchazos (No Blowout)", "noBlowout")
 toggleRow("Gasolina infinita", "infFuel")
 
-section("Teleports")
-buttonRow("Ir a carrera seleccionada", function()
-    task.spawn(function()
-        local r = getRaceByName(Config.selectedRace)
-        if r and r.start then
-            moveTo(r.start:IsA("BasePart") and r.start.Position or r.start:GetPivot().Position)
-        end
-    end)
+section("Modear Moto (Visual)")
+local pIdx = 1
+for i, v in ipairs(PAINT_THEMES) do if v == Config.paintTheme then pIdx = i end end
+local paintBtn
+paintBtn = buttonRow("Pintura: " .. Config.paintTheme, function()
+    pIdx = (pIdx % #PAINT_THEMES) + 1
+    Config.paintTheme = PAINT_THEMES[pIdx]
+    paintBtn.Text = "Pintura: " .. Config.paintTheme
+    saveConfig()
+end)
+
+toggleRow("Underglow Neon", "underglow")
+local gIdx = 1
+for i, v in ipairs(GLOW_PRESETS) do if v == Config.glowPreset then gIdx = i end end
+local glowBtn
+glowBtn = buttonRow("Color Neon: " .. Config.glowPreset, function()
+    gIdx = (gIdx % #GLOW_PRESETS) + 1
+    Config.glowPreset = GLOW_PRESETS[gIdx]
+    glowBtn.Text = "Color Neon: " .. Config.glowPreset
+    saveConfig()
 end)
 
 section("Sistema")
@@ -772,10 +500,11 @@ buttonRow("Unload script", function()
 end, Color3.fromRGB(80, 30, 40))
 
 local function unload()
-    Config.autoRace = false
-    Config.autoDelivery = false
     Config.bikeBoost = false
+    Config.underglow = false
+    Config.paintTheme = "Original"
     pcall(stepBikeMods)
+    for b in pairs(origPaint) do restorePaint(b) end
     for _, c in ipairs(Connections) do pcall(function() c:Disconnect() end) end
     Connections = {}
     pcall(function() Gui:Destroy() end)
